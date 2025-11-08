@@ -1,0 +1,78 @@
+name: flutter_application_1
+description: "FitScroll - Fitness-gated social media app MVP"
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+ 
+# The following defines the version and build number for your application.
+version: 1.0.0+1
+ 
+environment:
+  sdk: ^3.9.2
+ 
+# Core and feature dependencies
+dependencies:
+  flutter:
+    sdk: flutter
+ 
+  # iOS-style icons (optional)
+  cupertino_icons: ^1.0.8
+ 
+  # Pose Detection
+  google_mlkit_pose_detection: ^0.12.0
+ 
+  # Camera
+  camera: ^0.10.5+5
+ 
+  # App Usage Tracking
+  usage_stats: ^1.3.0
+ 
+  # Overlay Window (choose one; using flutter_overlay_window for MVP)
+  flutter_overlay_window: ^0.4.5
+ 
+  # Local Storage
+  shared_preferences: ^2.2.2
+ 
+  # Notifications
+  flutter_local_notifications: ^19.5.0
+ 
+  # Background Service
+  flutter_foreground_task: ^6.1.0
+ 
+  # Scheduled Tasks
+  workmanager: ^0.9.0+3
+ 
+  # Permissions
+  permission_handler: ^11.1.0
+ 
+  # State management & UI utilities
+  provider: ^6.1.1
+  intl: ^0.18.1
+ 
+  # Utilities
+  wakelock_plus: ^1.2.5
+
+  # Push-up counter (ML Kit based) from GitHub
+  pushupcount:
+    git:
+      url: https://github.com/Princeish07/PushUpCounter
+      ref: master
+ 
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+ 
+  # Lints
+  flutter_lints: ^3.0.2
+ 
+# Flutter-specific section
+flutter:
+  uses-material-design: true
+  # assets:
+  #   - assets/images/
+  # fonts:
+  #   - family: Roboto
+  #     fonts:
+  #       - asset: assets/fonts/Roboto-Regular.ttf
+  #       - asset: assets/fonts/Roboto-Bold.ttf
+  #         weight: 700
