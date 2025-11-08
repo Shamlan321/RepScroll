@@ -13,7 +13,6 @@ import 'screens/block_overlay_screen.dart';
 import 'screens/settings_screen.dart';
 import 'providers/settings_provider.dart';
 import 'utils/constants.dart';
-import 'package:flutter_overlay_window/flutter_overlay_window.dart' as overlay;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,17 +21,9 @@ void main() async {
   await InstagramMonitor.start();
 
   // Set up method channel for navigation from overlay
-  const MethodChannel navigationChannel = MethodChannel('com.fitscroll.app/navigation');
-  navigationChannel.setMethodCallHandler((call) async {
+  const MethodChannel overlayChannel = MethodChannel('com.fitscroll.app/overlay');
+  overlayChannel.setMethodCallHandler((call) async {
     if (call.method == 'openExercise') {
-      // This will be handled by the navigator in MyApp
-      _navigateToExercise = true;
-    }
-  });
-
-  // Listen for data from overlay window
-  overlay.FlutterOverlayWindow.overlayListener.listen((data) {
-    if (data is Map && data['action'] == 'open_exercise') {
       _navigateToExercise = true;
     }
   });
@@ -68,7 +59,6 @@ class MyApp extends StatelessWidget {
           '/dashboard': (context) => const _DashboardPage(),
         },
         builder: (context, child) {
-          // Check if we need to navigate to exercise screen
           if (_navigateToExercise) {
             _navigateToExercise = false;
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -96,7 +86,6 @@ class _DashboardPageState extends State<_DashboardPage> {
   void initState() {
     super.initState();
     _loadBalance();
-    // Listen to balance changes
     TimeBankManager.balanceStream.listen((seconds) {
       setState(() {
         _balanceSeconds = seconds;

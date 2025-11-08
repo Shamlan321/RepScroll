@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:isolate';
 import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import 'package:flutter_overlay_window/flutter_overlay_window.dart' as overlay;
 import 'package:usage_stats/usage_stats.dart';
 import 'notification_service.dart';
 import 'time_bank_manager.dart';
@@ -12,9 +11,8 @@ import 'time_bank_manager.dart';
 /// deducts time per second when active, and updates the persistent notification.
 ///
 /// This is an MVP skeleton. Overlay-block behavior when time runs out
-/// will be integrated later using flutter_overlay_window.
 class InstagramMonitor {
-  static const MethodChannel _channel = MethodChannel('com.fitscroll.app/overlay');
+
   static Timer? _monitorTimer;
   static bool _isInstagramInForeground = false;
   static const String _instagramPkg = 'com.instagram.android';
@@ -23,6 +21,10 @@ class InstagramMonitor {
   static bool _running = false;
   static bool _isForegroundService = false;
   static bool _lastActiveInstagram = false;
+  static bool _overlayShown = false;
+  
+  // Method channel for native overlay
+  static const MethodChannel _overlayChannel = MethodChannel('com.fitscroll.app/overlay');
 
   /// Start periodic monitoring. Safe to call multiple times.
   static Future<void> start({Duration interval = const Duration(seconds: 1)}) async {
@@ -31,6 +33,13 @@ class InstagramMonitor {
 
     // Start foreground service for background monitoring
     await _startForegroundService();
+
+    // Listen to time balance changes to hide overlay when time is earned
+    TimeBankManager.balanceStream.listen((seconds) {
+      if (seconds > 0 && _overlayShown) {
+        _hideTimeUpOverlay();
+      }
+    });
 
     // Immediate tick to populate notification quickly
     await _tick();
@@ -141,6 +150,11 @@ class InstagramMonitor {
           await _closeInstagram();
         }
         seconds = await TimeBankManager.getBalanceSeconds();
+      } else {
+        // If Instagram is not active and we have time, hide overlay
+        if (seconds > 0 && _overlayShown) {
+          await _hideTimeUpOverlay();
+        }
       }
 
       print('[InstagramMonitor] tick: active=' + instagramActive.toString() + ', seconds=' + seconds.toString() + ' (prev=' + prevSeconds.toString() + ')');
@@ -293,21 +307,7 @@ class InstagramMonitor {
     }
   }
 
-  static Future<void> showOverlay() async {
-    try {
-      await _channel.invokeMethod('showOverlay');
-    } on PlatformException catch (e) {
-      print("Failed to show overlay: '${e.message}'.");
-    }
-  }
 
-  static Future<void> hideOverlay() async {
-    try {
-      await _channel.invokeMethod('hideOverlay');
-    } on PlatformException catch (e) {
-      print("Failed to hide overlay: '${e.message}'.");
-    }
-  }
 
 
   static Future<void> startMonitoring() async {
@@ -317,9 +317,16 @@ class InstagramMonitor {
 
   /// Show time's up overlay
   static Future<void> _showTimeUpOverlay() async {
+    if (_overlayShown) return; // Prevent multiple overlays
+
     try {
-      await _channel.invokeMethod('showOverlay');
-      print('[InstagramMonitor] Native overlay shown successfully');
+      final result = await _overlayChannel.invokeMethod('showOverlay');
+      if (result == true) {
+        print('[InstagramMonitor] Native overlay shown successfully');
+        _overlayShown = true;
+      } else {
+        print('[InstagramMonitor] Overlay permission not granted');
+      }
     } catch (e) {
       print('[InstagramMonitor] Error showing time up overlay: $e');
     }
@@ -328,7 +335,8 @@ class InstagramMonitor {
   /// Hide time's up overlay
   static Future<void> _hideTimeUpOverlay() async {
     try {
-      await _channel.invokeMethod('hideOverlay');
+      await _overlayChannel.invokeMethod('hideOverlay');
+      _overlayShown = false;
       print('[InstagramMonitor] Native overlay hidden successfully');
     } catch (e) {
       print('[InstagramMonitor] Error hiding time up overlay: $e');
