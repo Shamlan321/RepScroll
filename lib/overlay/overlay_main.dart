@@ -45,7 +45,8 @@ class OverlayMain extends StatelessWidget {
               const SizedBox(height: 32),
               ElevatedButton.icon(
                 onPressed: () {
-                  FlutterOverlayWindow.shareData('open_exercise');
+                  // Navigate to the exercise screen
+                  Navigator.of(context).pushNamed('/exercise');
                 },
                 icon: const Icon(Icons.fitness_center),
                 label: const Text('Do Pushups to Earn Time'),

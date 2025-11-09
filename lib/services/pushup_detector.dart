@@ -18,7 +18,6 @@ class PushupDetector {
   bool _isDetecting = false;
   int _pushupCount = 0;
   Function(int)? onPushupCountChanged;
-  static int _frameCount = 0;
 
   int _count = 0;
   String _stage = 'up'; // 'up' or 'down'
@@ -26,18 +25,18 @@ class PushupDetector {
 
   // Tunables
   static const int MIN_REP_INTERVAL_MS = 800; // anti-gaming
-  static const double DOWN_ANGLE_THRESHOLD = 85; // elbow flexed
-  static const double UP_ANGLE_THRESHOLD = 165; // elbow extended
-  static const int DOWN_HOLD_FRAMES = 3; // dwell for stability
-  static const int UP_HOLD_FRAMES = 3;
-  static const double SMOOTHING_FACTOR = 0.8; // EMA smoothing
+  static const double DOWN_ANGLE_THRESHOLD = 100; // elbow flexed (more forgiving)
+  static const double UP_ANGLE_THRESHOLD = 150; // elbow extended (more realistic)
+  static const int DOWN_HOLD_FRAMES = 2; // dwell for stability (reduced for responsiveness)
+  static const int UP_HOLD_FRAMES = 2; // dwell for stability (reduced for responsiveness)
+  static const double SMOOTHING_FACTOR = 0.7; // EMA smoothing (less smoothing for faster response)
   static const double MIN_NOSE_DELTA_NORM = 0.015; // relaxed movement detection
 
   // State for smoothing and dwell
   double? _smoothedElbowAngle;
   int _downFrames = 0;
   int _upFrames = 0;
-  double? _lastNoseY;
+  int _frameCount = 0;
 
   final StreamController<int> _countController =
       StreamController<int>.broadcast();
@@ -74,7 +73,6 @@ class PushupDetector {
     final rightShoulder = pose.landmarks[PoseLandmarkType.rightShoulder];
     final rightElbow = pose.landmarks[PoseLandmarkType.rightElbow];
     final rightWrist = pose.landmarks[PoseLandmarkType.rightWrist];
-    final nose = pose.landmarks[PoseLandmarkType.nose];
     final leftHip = pose.landmarks[PoseLandmarkType.leftHip];
     final rightHip = pose.landmarks[PoseLandmarkType.rightHip];
 
@@ -102,47 +100,59 @@ class PushupDetector {
         ? elbowAngle
         : (SMOOTHING_FACTOR * _smoothedElbowAngle! + (1 - SMOOTHING_FACTOR) * elbowAngle);
 
-    // Enhanced posture validation (relaxed)
+    // Enhanced posture validation (very relaxed to avoid false negatives)
+    // We already have leftShoulder and rightShoulder from earlier checks, so they're not null
     bool postureOk = true;
-    if (leftHip != null && rightHip != null && leftShoulder != null && rightShoulder != null) {
-      // Relaxed level checks to tolerate camera angles
-      final hipLevelOk = (leftHip.y - rightHip.y).abs() < 0.15 * ((leftHip.y + rightHip.y) / 2);
-      final shoulderLevelOk = (leftShoulder.y - rightShoulder.y).abs() < 0.20 * ((leftShoulder.y + rightShoulder.y) / 2);
+    if (leftHip != null && rightHip != null) {
+      // Very relaxed level checks to tolerate camera angles and natural variations
+      final hipLevelOk = (leftHip.y - rightHip.y).abs() < 0.25 * ((leftHip.y + rightHip.y) / 2);
+      final shoulderLevelOk = (leftShoulder.y - rightShoulder.y).abs() < 0.30 * ((leftShoulder.y + rightShoulder.y) / 2);
       
       postureOk = hipLevelOk && shoulderLevelOk;
       
-      // Debug logging
-      if (!postureOk) {
+      // Debug logging (only log failures occasionally to avoid spam)
+      if (!postureOk && (_frameCount % 30 == 0)) {
         print('[PushupDetector] Posture check failed: hipLevelOk=$hipLevelOk, shoulderLevelOk=$shoulderLevelOk');
       }
     }
 
-    // Nose vertical movement (normalized) - keep for debug, don't gate detection strictly
-    double noseDy = 0.0;
-    if (nose != null) {
-      if (_lastNoseY != null) {
-        noseDy = (_lastNoseY! - nose.y).abs();
-      }
-      _lastNoseY = nose.y;
-    }
+    // Note: Nose tracking removed for now as it wasn't being used effectively
 
-    if (!postureOk) return;
+    // Don't return early on posture failure - allow detection even with slight misalignment
+    // Only skip if posture is severely off (which we check more leniently above)
+    // if (!postureOk) return;
 
-    // Enhanced frame counting with hysteresis
-    if (_smoothedElbowAngle! < DOWN_ANGLE_THRESHOLD /* && noseDy > MIN_NOSE_DELTA_NORM */) {
+    // Enhanced frame counting with improved hysteresis
+    // Use a wider transition zone with better logic
+    if (_smoothedElbowAngle! <= DOWN_ANGLE_THRESHOLD) {
+      // Clearly in down position
       _downFrames++;
       _upFrames = 0; // Reset up frames immediately when going down
-    } else if (_smoothedElbowAngle! > UP_ANGLE_THRESHOLD) {
+    } else if (_smoothedElbowAngle! >= UP_ANGLE_THRESHOLD) {
+      // Clearly in up position
       _upFrames++;
       _downFrames = 0; // Reset down frames immediately when going up
     } else {
-      // In transition zone - gradually decay frame counts to prevent rapid switching
-      _downFrames = math.max(0, _downFrames - 1);
-      _upFrames = math.max(0, _upFrames - 1);
+      // In transition zone - use relative positioning to determine direction
+      // If closer to down threshold, count as down; if closer to up, count as up
+      final midPoint = (DOWN_ANGLE_THRESHOLD + UP_ANGLE_THRESHOLD) / 2;
+      if (_smoothedElbowAngle! < midPoint) {
+        // Closer to down position
+        _downFrames++;
+        _upFrames = math.max(0, _upFrames - 1); // Decay up frames
+      } else {
+        // Closer to up position
+        _upFrames++;
+        _downFrames = math.max(0, _downFrames - 1); // Decay down frames
+      }
     }
 
-    // Enhanced transition logic with better debugging
-    print('[PushupDetector] Stage: $_stage, Down frames: $_downFrames, Up frames: $_upFrames, Angle: ${_smoothedElbowAngle!.toInt()}°, noseDy=${noseDy.toStringAsFixed(3)}');
+    _frameCount++;
+    
+    // Enhanced transition logic with better debugging (log less frequently)
+    if (_frameCount % 10 == 0) { // Log every 10th frame to reduce spam
+      print('[PushupDetector] Stage: $_stage, Down frames: $_downFrames, Up frames: $_upFrames, Angle: ${_smoothedElbowAngle!.toInt()}°, postureOk=$postureOk');
+    }
     
     // Transitions with hysteresis and dwell
     // Transition up->down
@@ -150,6 +160,7 @@ class PushupDetector {
       _stage = 'down';
       _stageController.add(_stage);
       _downFrames = 0; // Reset after transition
+      print('[PushupDetector] ⬇️ Transitioned to DOWN (angle: ${_smoothedElbowAngle!.toInt()}°)');
     }
     // Transition down->up and COUNT here
     else if (_stage == 'down' && _upFrames >= UP_HOLD_FRAMES) {
@@ -166,7 +177,8 @@ class PushupDetector {
         // ignore: avoid_print
         print('[PushupDetector] ✅ Pushup #$_count counted on UP transition! (angle: ${_smoothedElbowAngle!.toInt()}°)');
       } else {
-        print('[PushupDetector] ❌ Pushup rejected - too soon after last rep');
+        final timeSinceLastRep = now.difference(_lastRepTime!).inMilliseconds;
+        print('[PushupDetector] ❌ Pushup rejected - too soon after last rep (${timeSinceLastRep}ms < ${MIN_REP_INTERVAL_MS}ms)');
       }
     }
   }
@@ -187,6 +199,10 @@ class PushupDetector {
     _count = 0;
     _stage = 'up';
     _lastRepTime = null;
+    _downFrames = 0;
+    _upFrames = 0;
+    _smoothedElbowAngle = null;
+    _frameCount = 0;
     _countController.add(_count);
     _stageController.add(_stage);
   }

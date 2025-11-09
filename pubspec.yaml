@@ -52,6 +52,15 @@ dependencies:
   # Utilities
   wakelock_plus: ^1.2.5
 
+  # Fonts
+  google_fonts: ^6.1.0
+
+  # Icons
+  lucide_icons: 0.257.0
+
+  # Charts for Stats screen
+  fl_chart: ^0.68.0
+
   # Push-up counter (ML Kit based) from GitHub
   pushupcount:
     git:

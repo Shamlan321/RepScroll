@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import 'services/time_bank_manager.dart';
 import 'services/notification_service.dart';
 import 'services/instagram_monitor.dart';
+import 'services/stats_service.dart';
+import 'widgets/circular_progress_ring.dart';
 import 'screens/splash_screen.dart';
 import 'screens/onboarding/welcome_screen.dart';
 import 'screens/onboarding/permissions_screen.dart';
@@ -11,8 +13,10 @@ import 'screens/onboarding/setup_screen.dart';
 import 'screens/exercise_screen.dart';
 import 'screens/block_overlay_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/stats_screen.dart';
 import 'providers/settings_provider.dart';
 import 'utils/constants.dart';
+import 'theme/app_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,19 +27,132 @@ void main() async {
   // Set up method channel for navigation from overlay
   const MethodChannel overlayChannel = MethodChannel('com.fitscroll.app/overlay');
   overlayChannel.setMethodCallHandler((call) async {
+    print('[Main] Method call received: ${call.method}');
     if (call.method == 'openExercise') {
+      print('[Main] Navigating to exercise screen');
+      print('[Main] App state key current state: ${_appStateKey.currentState}');
+      print('[Main] App is ready: $_appIsReady');
       _navigateToExercise = true;
+      
+      // If app is ready, trigger navigation handling
+      if (_appIsReady && _appStateKey.currentState != null) {
+        print('[Main] App is ready, triggering navigation');
+        // Trigger navigation by calling handlePendingNavigation
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _appStateKey.currentState?._handlePendingNavigation();
+        });
+      } else {
+        print('[Main] App not ready yet, navigation will be handled when ready');
+      }
     }
   });
 
-  runApp(const MyApp());
+  runApp(MyApp(key: _appStateKey));
 }
 
 bool _navigateToExercise = false;
+bool _appIsReady = false;
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+final GlobalKey<_MyAppState> _appStateKey = GlobalKey<_MyAppState>();
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    
+    // Handle navigation when app becomes active
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handlePendingNavigation();
+    });
+  }
+
+  void _handlePendingNavigation() {
+    if (_navigateToExercise && mounted && _appIsReady) {
+      print('[Main] Processing navigation to exercise screen');
+      
+      // Use a small delay to ensure the app is fully ready
+      Future.delayed(const Duration(milliseconds: 300), () {
+        if (!mounted) {
+          print('[Main] Widget unmounted, skipping navigation');
+          return;
+        }
+        
+        _navigateToExercise = false;
+        
+        // Check if we're already on the exercise screen
+        final currentRoute = ModalRoute.of(context)?.settings.name;
+        print('[Main] Current route: $currentRoute');
+        
+        if (currentRoute == '/exercise') {
+          print('[Main] Already on exercise screen, skipping navigation');
+          return;
+        }
+        
+        // Use navigatorKey for more reliable navigation
+        if (navigatorKey.currentState != null) {
+          print('[Main] Using navigatorKey to navigate to /exercise');
+          try {
+            // Pop to root first if needed, then navigate
+            navigatorKey.currentState!.popUntil((route) => route.isFirst);
+            navigatorKey.currentState!.pushReplacementNamed('/exercise');
+            print('[Main] Navigation successful with pushReplacementNamed');
+          } catch (e, stackTrace) {
+            print('[Main] Navigation failed with navigatorKey: $e');
+            print('[Main] Stack trace: $stackTrace');
+            // Fallback: try pushNamed
+            try {
+              navigatorKey.currentState!.pushNamed('/exercise');
+              print('[Main] Fallback navigation with pushNamed successful');
+            } catch (e2) {
+              print('[Main] Fallback navigation also failed: $e2');
+            }
+          }
+        } else {
+          print('[Main] navigatorKey is null, trying regular navigation');
+          try {
+            Navigator.of(context).pushReplacementNamed('/exercise');
+            print('[Main] Navigation successful with regular Navigator pushReplacementNamed');
+          } catch (e) {
+            print('[Main] Navigation failed with regular Navigator: $e');
+            // Fallback
+            try {
+              Navigator.of(context).pushNamed('/exercise');
+              print('[Main] Fallback navigation with pushNamed successful');
+            } catch (e2) {
+              print('[Main] All navigation attempts failed: $e2');
+            }
+          }
+        }
+      });
+    } else {
+      print('[Main] Navigation conditions not met: navigateToExercise=$_navigateToExercise, mounted=$mounted, appReady=$_appIsReady');
+    }
+  }
+  
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      print('[Main] App resumed, checking for pending navigation');
+      // Handle any pending navigation when app resumes
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _handlePendingNavigation();
+      });
+    }
+  }
+  
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,11 +160,8 @@ class MyApp extends StatelessWidget {
       create: (_) => SettingsProvider(),
       child: MaterialApp(
         navigatorKey: navigatorKey,
-        title: 'FitScroll',
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
-          useMaterial3: true,
-        ),
+        title: 'RepScroll',
+        theme: AppTheme.darkTheme,
         home: const SplashScreen(),
         routes: {
           '/onboarding': (context) => const WelcomeScreen(),
@@ -55,14 +169,30 @@ class MyApp extends StatelessWidget {
           '/onboarding/setup': (context) => const SetupScreen(),
           '/exercise': (context) => const ExerciseScreen(),
           '/settings': (context) => const SettingsScreen(),
+          '/stats': (context) => const StatsScreen(),
           '/block': (context) => const BlockOverlayScreen(),
           '/dashboard': (context) => const _DashboardPage(),
         },
         builder: (context, child) {
+          // Mark app as ready when builder is called
+          if (!_appIsReady) {
+            print('[Main] App is now ready');
+            _appIsReady = true;
+            // Check if we have pending navigation
+            if (_navigateToExercise) {
+              print('[Main] Found pending navigation, processing...');
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                _handlePendingNavigation();
+              });
+            }
+          }
+          
+          // Handle navigation in builder as well for robustness
           if (_navigateToExercise) {
+            print('[Main] Processing navigation in builder');
             _navigateToExercise = false;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              navigatorKey.currentState?.pushNamed('/exercise');
+              _handlePendingNavigation();
             });
           }
           return child ?? const SizedBox();
@@ -81,11 +211,14 @@ class _DashboardPage extends StatefulWidget {
 
 class _DashboardPageState extends State<_DashboardPage> {
   int _balanceSeconds = 0;
+  int _todayPushups = 0;
+  int _todayTimeEarned = 0;
+  int _dailyLimitMinutes = 30;
 
   @override
   void initState() {
     super.initState();
-    _loadBalance();
+    _loadData();
     TimeBankManager.balanceStream.listen((seconds) {
       setState(() {
         _balanceSeconds = seconds;
@@ -93,104 +226,180 @@ class _DashboardPageState extends State<_DashboardPage> {
     });
   }
 
-  Future<void> _loadBalance() async {
+  Future<void> _loadData() async {
     final seconds = await TimeBankManager.getBalanceSeconds();
+    final limit = await TimeBankManager.getDailyLimitMinutes();
+    final pushups = await StatsService.getTodayPushups();
+    final timeEarned = await StatsService.getTodayTimeEarned();
+    
+    if (!mounted) return;
     setState(() {
       _balanceSeconds = seconds;
+      _dailyLimitMinutes = limit;
+      _todayPushups = pushups;
+      _todayTimeEarned = timeEarned;
     });
-  }
-
-  Future<void> _addTwoMinutes() async {
-    await TimeBankManager.addMinutes(2);
-    await _loadBalance();
-  }
-
-  Future<void> _resetToDailyLimit() async {
-    await TimeBankManager.resetToDailyLimit();
-    await _loadBalance();
   }
 
   @override
   Widget build(BuildContext context) {
-    final minutes = _balanceSeconds ~/ 60;
-    final seconds = _balanceSeconds % 60;
-    final dailyLimitMinutes = context.watch<SettingsProvider>().dailyLimitMinutes;
-    final dailyLimitSeconds = dailyLimitMinutes * 60;
-
+    final balanceMinutes = _balanceSeconds ~/ 60;
+    
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('FitScroll Dashboard'),
-        actions: [
-          IconButton(
-            onPressed: () => Navigator.of(context).pushNamed('/settings'),
-            icon: const Icon(Icons.settings),
-            tooltip: 'Settings',
+      backgroundColor: AppTheme.primaryBackground,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTheme.spacing6,
+            vertical: AppTheme.spacing12,
           ),
-          IconButton(
-            onPressed: () => Navigator.of(context).pushNamed('/exercise'),
-            icon: const Icon(Icons.fitness_center),
-            tooltip: 'Exercise',
-          ),
-          IconButton(
-            onPressed: () => Navigator.of(context).pushNamed('/block'),
-            icon: const Icon(Icons.lock),
-            tooltip: 'Block Overlay (test)',
-          ),
-        ],
-      ),
-      body: Padding(
-        padding: Ui.pagePadding,
-        child: Column(
-          children: [
-            const SizedBox(height: 16),
-            Text(
-              'Time Remaining Today',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '$minutes:${seconds.toString().padLeft(2, '0')}',
-              style: Theme.of(context).textTheme.displayMedium,
-            ),
-            const SizedBox(height: 24),
-            LinearProgressIndicator(
-              value: _progressValue(dailyLimitSeconds),
-              minHeight: 8,
-            ),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: _addTwoMinutes,
-                    icon: const Icon(Icons.fitness_center),
-                    label: const Text('Earn +2 min'),
+          child: Column(
+            children: [
+              // Header
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    onPressed: () {
+                      // Menu action - could navigate to stats
+                      Navigator.of(context).pushNamed('/stats');
+                    },
+                    icon: const Icon(Icons.menu, color: AppTheme.textWhite),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _resetToDailyLimit,
-                    icon: const Icon(Icons.restore),
-                    label: const Text('Reset Daily Limit'),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pushNamed('/settings'),
+                    icon: const Icon(Icons.settings, color: AppTheme.textWhite),
                   ),
+                ],
+              ),
+              const SizedBox(height: AppTheme.spacing12),
+              // Circular Progress Ring
+              CircularProgressRing(
+                currentMinutes: balanceMinutes,
+                totalMinutes: _dailyLimitMinutes,
+              ),
+              const SizedBox(height: AppTheme.spacing12),
+              // Stats Cards
+              Row(
+                children: [
+                  Expanded(
+                    child: _StatCard(
+                      icon: Icons.fitness_center,
+                      iconColor: AppTheme.primaryAccent,
+                      value: _todayPushups.toString(),
+                      label: 'Pushups',
+                    ),
+                  ),
+                  const SizedBox(width: AppTheme.spacing4),
+                  Expanded(
+                    child: _StatCard(
+                      icon: Icons.timer,
+                      iconColor: AppTheme.successGreen,
+                      value: '${_todayTimeEarned}m',
+                      label: 'Earned',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppTheme.spacing8),
+              // CTA Button
+              SizedBox(
+                width: double.infinity,
+                height: 64,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pushNamed('/exercise');
+                  },
+                  icon: const Icon(Icons.fitness_center, size: 24),
+                  label: Text(
+                    'DO PUSHUPS NOW',
+                    style: AppTheme.labelLarge.copyWith(fontSize: 18),
+                  ),
+                  style: AppTheme.primaryButtonStyleLarge,
                 ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'This is a minimal dashboard placeholder. Onboarding, permissions, '
-              'exercise screen, and Instagram monitoring will be added next.',
-              textAlign: TextAlign.center,
-            ),
-          ],
+              ),
+              const SizedBox(height: AppTheme.spacing6),
+              // Status Badge
+              Container(
+                padding: const EdgeInsets.all(AppTheme.spacing4),
+                decoration: AppTheme.successBadgeDecoration,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: AppTheme.successGreen,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.check,
+                        size: 16,
+                        color: AppTheme.textBlack,
+                      ),
+                    ),
+                    const SizedBox(width: AppTheme.spacing3),
+                    Text(
+                      balanceMinutes > 0
+                          ? 'Instagram Available (${balanceMinutes} mins left)'
+                          : 'Instagram Blocked (Do pushups!)',
+                      style: AppTheme.bodySmall.copyWith(
+                        color: AppTheme.successGreen,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
+}
 
-  double _progressValue(int dailyLimitSeconds) {
-    final clamped = _balanceSeconds.clamp(0, dailyLimitSeconds);
-    return dailyLimitSeconds == 0 ? 0 : clamped / dailyLimitSeconds;
+class _StatCard extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String value;
+  final String label;
+
+  const _StatCard({
+    required this.icon,
+    required this.iconColor,
+    required this.value,
+    required this.label,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(20), // spacing5
+      decoration: AppTheme.cardDecoration,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: iconColor.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+            ),
+            child: Icon(icon, size: 20, color: iconColor),
+          ),
+          const SizedBox(height: AppTheme.spacing3),
+          Text(
+            value,
+            style: AppTheme.heading4.copyWith(fontSize: 36),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: AppTheme.labelSmall,
+          ),
+        ],
+      ),
+    );
   }
 }

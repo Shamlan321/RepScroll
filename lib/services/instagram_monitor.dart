@@ -151,8 +151,9 @@ class InstagramMonitor {
         }
         seconds = await TimeBankManager.getBalanceSeconds();
       } else {
-        // If Instagram is not active and we have time, hide overlay
-        if (seconds > 0 && _overlayShown) {
+        // If Instagram is not active, hide overlay (regardless of time balance)
+        // This ensures overlay disappears when user switches apps or goes to home
+        if (_overlayShown) {
           await _hideTimeUpOverlay();
         }
       }
@@ -317,18 +318,26 @@ class InstagramMonitor {
 
   /// Show time's up overlay
   static Future<void> _showTimeUpOverlay() async {
-    if (_overlayShown) return; // Prevent multiple overlays
+    if (_overlayShown) {
+      print('[InstagramMonitor] Overlay already shown, skipping');
+      return; // Prevent multiple overlays
+    }
 
     try {
+      print('[InstagramMonitor] Attempting to show overlay via method channel...');
       final result = await _overlayChannel.invokeMethod('showOverlay');
+      print('[InstagramMonitor] Method channel result: $result');
       if (result == true) {
         print('[InstagramMonitor] Native overlay shown successfully');
         _overlayShown = true;
       } else {
-        print('[InstagramMonitor] Overlay permission not granted');
+        print('[InstagramMonitor] Overlay permission not granted or service failed to start');
+        _overlayShown = false;
       }
-    } catch (e) {
+    } catch (e, stackTrace) {
       print('[InstagramMonitor] Error showing time up overlay: $e');
+      print('[InstagramMonitor] Stack trace: $stackTrace');
+      _overlayShown = false;
     }
   }
 
