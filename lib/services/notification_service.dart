@@ -35,15 +35,14 @@ class NotificationService {
       enableVibration: false,
     );
 
-    // Create critical channel for time's up notifications
+    // Create critical channel for time's up notifications (DEPRECATED - not used)
     const AndroidNotificationChannel criticalChannel = AndroidNotificationChannel(
       CRITICAL_CHANNEL_ID,
       CRITICAL_CHANNEL_NAME,
       description: CRITICAL_CHANNEL_DESCRIPTION,
       importance: Importance.high,
-      playSound: true,
-      enableVibration: true,
-      // Use default system sound; remove custom raw resource to avoid errors
+      playSound: false, // No sound
+      enableVibration: false, // No vibration
     );
 
     await _notifications
@@ -76,11 +75,6 @@ class NotificationService {
       content = 'Instagram time: $minutesRemaining mins remaining';
     }
 
-    // Determine notification color and urgency
-    Color notificationColor = totalRemainingSeconds <= 60
-        ? const Color.fromARGB(255, 255, 0, 0)
-        : const Color.fromARGB(255, 0, 122, 255);
-
     AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       CHANNEL_ID,
       CHANNEL_NAME,
@@ -93,8 +87,12 @@ class NotificationService {
       enableVibration: false,
       onlyAlertOnce: true,
       showWhen: false,
-      color: notificationColor,
-      colorized: true,
+      // Don't use colorized to avoid black text on black background issue
+      // Use a lighter accent color instead
+      color: totalRemainingSeconds <= 60 
+          ? const Color.fromARGB(255, 255, 100, 100) // Light red
+          : const Color.fromARGB(255, 100, 150, 255), // Light blue
+      colorized: false, // Disable colorized to ensure readable text
       visibility: NotificationVisibility.public,
       category: AndroidNotificationCategory.status,
       // Make it truly persistent and unskippable
@@ -115,37 +113,12 @@ class NotificationService {
     );
   }
 
-  // Cancel the ongoing// Show critical "Time's Up" notification
+  // Cancel the ongoing  // Show critical "Time's Up" notification (DEPRECATED - overlay is shown instead)
+  // This method is kept for backward compatibility but should not be called
   static Future<void> showTimeUpNotification() async {
-    AndroidNotificationDetails androidDetails = const AndroidNotificationDetails(
-      CRITICAL_CHANNEL_ID,
-      CRITICAL_CHANNEL_NAME,
-      channelDescription: CRITICAL_CHANNEL_DESCRIPTION,
-      importance: Importance.max,
-      priority: Priority.max,
-      ongoing: true,
-      autoCancel: false,
-      playSound: true,
-      enableVibration: true,
-      // Use default system sound; remove custom raw resource to avoid errors
-      fullScreenIntent: true,
-      usesChronometer: false,
-      visibility: NotificationVisibility.public,
-      category: AndroidNotificationCategory.alarm,
-      color: Color.fromARGB(255, 255, 0, 0),
-      colorized: true,
-      timeoutAfter: null, // Never timeout
-      showWhen: true,
-    );
-
-    NotificationDetails notificationDetails = NotificationDetails(android: androidDetails);
-
-    await _notifications.show(
-      NOTIFICATION_ID + 1, // Different ID for critical notification
-      'Time\'s Up!',
-      'Your Instagram time has expired. Do push-ups to earn more time!',
-      notificationDetails,
-    );
+    // Don't show notification - overlay handles this
+    // This prevents vibration and notification spam
+    print('[NotificationService] showTimeUpNotification called but suppressed (overlay is shown instead)');
   }
 
   // Cancel notification

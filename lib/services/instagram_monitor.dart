@@ -13,8 +13,6 @@ import 'time_bank_manager.dart';
 /// This is an MVP skeleton. Overlay-block behavior when time runs out
 class InstagramMonitor {
 
-  static Timer? _monitorTimer;
-  static bool _isInstagramInForeground = false;
   static const String _instagramPkg = 'com.instagram.android';
   static const String _selfPkg = 'com.fitscroll.app';
   static Timer? _timer;
@@ -106,21 +104,6 @@ class InstagramMonitor {
     }
   }
 
-  /// Handle data received from foreground service
-  static void _onReceiveForegroundTaskData(Object data) {
-    if (data is Map<String, dynamic>) {
-      if (data['type'] == 'poll') {
-        // Trigger a poll from the main isolate
-        _tick();
-      }
-    }
-  }
-
-  /// Handle foreground service stop
-  static void _onStopForegroundTask(DateTime timestamp) {
-    print('[InstagramMonitor] Foreground service stopped');
-    _isForegroundService = false;
-  }
 
   static bool get isRunning => _running;
 
@@ -141,13 +124,22 @@ class InstagramMonitor {
       final int prevSeconds = seconds;
 
       if (instagramActive) {
-        // Deduct one second if available
-        final deducted = await TimeBankManager.deductSecond();
-        if (!deducted) {
-          print('[InstagramMonitor] Time ran out! Showing overlay and critical notification.');
-          await NotificationService.showTimeUpNotification();
-          await _showTimeUpOverlay();
-          await _closeInstagram();
+        // Check if time is already 0 before attempting deduction
+        if (seconds <= 0) {
+          print('[InstagramMonitor] Instagram active with 0 time! Showing overlay.');
+          // Show overlay if not already shown
+          if (!_overlayShown) {
+            await _showTimeUpOverlay();
+          }
+        } else {
+          // Deduct one second if available
+          final deducted = await TimeBankManager.deductSecond();
+          if (!deducted) {
+            print('[InstagramMonitor] Time ran out! Showing overlay (no notification).');
+            // Only show overlay, no notification to avoid vibration
+            await _showTimeUpOverlay();
+            await _closeInstagram();
+          }
         }
         seconds = await TimeBankManager.getBalanceSeconds();
       } else {
@@ -156,6 +148,9 @@ class InstagramMonitor {
         if (_overlayShown) {
           await _hideTimeUpOverlay();
         }
+        // Reset last known state if Instagram hasn't been active for a while
+        // This prevents false positives when app is backgrounded
+        _lastActiveInstagram = false;
       }
 
       print('[InstagramMonitor] tick: active=' + instagramActive.toString() + ', seconds=' + seconds.toString() + ' (prev=' + prevSeconds.toString() + ')');
@@ -185,44 +180,115 @@ class InstagramMonitor {
 
   /// Best-effort check whether Instagram is currently in foreground by
   /// querying recent usage events and looking for a foreground event.
+  /// Returns false if uncertain to prevent false positives.
   static Future<bool> _isInstagramForeground() async {
     try {
       final end = DateTime.now();
-      // Longer window for transition events
-      final start = end.subtract(const Duration(minutes: 5));
+      // Shorter window for more accurate detection (30 seconds)
+      final start = end.subtract(const Duration(seconds: 30));
       final events = await UsageStats.queryEvents(start, end);
 
-      if (events != null && events.isNotEmpty) {
-        for (final ev in events.reversed) {
+      if (events.isNotEmpty) {
+        // Track Instagram-specific events and other foreground events
+        // Events are in chronological order (oldest first, newest last)
+        int instagramForegroundIndex = -1;
+        int instagramBackgroundIndex = -1;
+        int otherForegroundIndex = -1;
+        String? otherForegroundPkg;
+        
+        // First pass: find all relevant events and their positions
+        // Iterate from end (most recent) to beginning (oldest)
+        for (int i = events.length - 1; i >= 0; i--) {
+          final ev = events[i];
           final pkg = ev.packageName ?? '';
           final type = ev.eventType;
+          
           // Ignore our own app/service events
-          if (pkg == _selfPkg) continue;
-          if (_isForegroundEventType(type)) {
-            final isInstagram = pkg == _instagramPkg;
-            _lastActiveInstagram = isInstagram;
-            return isInstagram;
+          if (pkg.isEmpty || pkg == _selfPkg) continue;
+          
+          // Track Instagram-specific events (find most recent first)
+          if (pkg == _instagramPkg) {
+            if (_isForegroundEventType(type) && instagramForegroundIndex == -1) {
+              instagramForegroundIndex = i;
+              print('[InstagramMonitor] Instagram foreground event found at index $i');
+            } else if (_isBackgroundEventType(type) && instagramBackgroundIndex == -1) {
+              instagramBackgroundIndex = i;
+              print('[InstagramMonitor] Instagram background event found at index $i');
+            }
+          } else if (_isForegroundEventType(type)) {
+            // Check if it's a launcher - if so, treat it as Instagram going to background
+            if (_isLauncherApp(pkg)) {
+              // Launcher coming to foreground means Instagram is definitely not active
+              // Set a high index to ensure it overrides Instagram foreground
+              if (otherForegroundIndex == -1 || i > otherForegroundIndex) {
+                otherForegroundIndex = i;
+                otherForegroundPkg = pkg;
+                print('[InstagramMonitor] Launcher foreground event: $pkg at index $i (treating as Instagram background)');
+              }
+            } else if (otherForegroundIndex == -1) {
+              // Track most recent non-Instagram, non-launcher foreground event
+              otherForegroundIndex = i;
+              otherForegroundPkg = pkg;
+              print('[InstagramMonitor] Other app foreground event: $pkg at index $i');
+            }
           }
-          if (pkg == _instagramPkg && _isBackgroundEventType(type)) {
+        }
+        
+        // Determine state based on event positions (higher index = more recent)
+        // If Instagram has a foreground event, check if it's more recent than background/other events
+        if (instagramForegroundIndex != -1) {
+          // If Instagram went to background more recently (higher index), it's not active
+          if (instagramBackgroundIndex != -1 && instagramBackgroundIndex > instagramForegroundIndex) {
             _lastActiveInstagram = false;
+            print('[InstagramMonitor] Instagram background is more recent than foreground');
             return false;
           }
+          
+          // If another app came to foreground more recently (higher index), Instagram is not active
+          if (otherForegroundIndex != -1 && otherForegroundIndex > instagramForegroundIndex) {
+            _lastActiveInstagram = false;
+            print('[InstagramMonitor] Other app ($otherForegroundPkg) came to foreground after Instagram');
+            return false;
+          }
+          
+          // Instagram came to foreground and no more recent events indicate it's in background
+          _lastActiveInstagram = true;
+          print('[InstagramMonitor] Instagram is in foreground (most recent foreground event)');
+          return true;
+        }
+        
+        // If Instagram has a background event but no foreground event, it's not active
+        if (instagramBackgroundIndex != -1) {
+          _lastActiveInstagram = false;
+          print('[InstagramMonitor] Instagram background event found, no foreground event');
+          return false;
         }
       }
 
-      // Fallback: infer by lastTimeUsed in recent usage stats
+      // Fallback: infer by lastTimeUsed in recent usage stats (very recent window)
       final fg = await _getCurrentForegroundApp();
       if (fg != null) {
         final isInstagram = fg == _instagramPkg;
-        print('[InstagramMonitor] fallback foreground pkg=$fg');
+        print('[InstagramMonitor] Fallback foreground detection: pkg=$fg, isInstagram=$isInstagram');
         _lastActiveInstagram = isInstagram;
         return isInstagram;
       }
 
-      // No decisive info; keep last known state
-      return _lastActiveInstagram;
-    } catch (_) {
-      return _lastActiveInstagram;
+      // No decisive info - return false to prevent false positives
+      // Only use last known state if we had a recent positive detection
+      // Reset if we haven't seen Instagram in a while
+      if (_lastActiveInstagram) {
+        print('[InstagramMonitor] No recent events, but last known state was Instagram active');
+        // Give it one more tick before resetting
+        return true;
+      }
+      
+      print('[InstagramMonitor] No decisive info, returning false');
+      return false;
+    } catch (e) {
+      print('[InstagramMonitor] Error checking foreground: $e');
+      // On error, return false to prevent false positives
+      return false;
     }
   }
 
@@ -254,9 +320,10 @@ class InstagramMonitor {
   static Future<String?> _getCurrentForegroundApp() async {
     try {
       final end = DateTime.now();
-      final start = end.subtract(const Duration(seconds: 30));
+      // Use a very short window (10 seconds) for more accurate detection
+      final start = end.subtract(const Duration(seconds: 10));
       final stats = await UsageStats.queryUsageStats(start, end);
-      if (stats == null || stats.isEmpty) {
+      if (stats.isEmpty) {
         print('[InstagramMonitor] usage stats: empty');
         return null;
       }
@@ -269,25 +336,60 @@ class InstagramMonitor {
         final bFg = int.tryParse(b.totalTimeInForeground ?? '0') ?? 0;
         return bFg.compareTo(aFg);
       });
-      // Log top few to aid diagnosis
-      for (int i = 0; i < (stats.length < 3 ? stats.length : 3); i++) {
-        final s = stats[i];
-        print('[InstagramMonitor] usage top${i + 1}: pkg=${s.packageName}, last=${s.lastTimeUsed}, fg=${s.totalTimeInForeground}');
-      }
-      // Choose first that isn't our own app and has >1s foreground time
+      // Log top few to aid diagnosis (only when debugging)
+      // Choose first that isn't our own app, isn't a launcher, and has significant foreground time
+      // Require at least 2 seconds in foreground to be considered active
       for (final s in stats) {
         final pkg = s.packageName ?? '';
         if (pkg.isEmpty || pkg == _selfPkg) continue;
+        
+        // Exclude launcher/home screen apps
+        if (_isLauncherApp(pkg)) {
+          print('[InstagramMonitor] Skipping launcher app: $pkg');
+          continue;
+        }
+        
         final fgMs = int.tryParse(s.totalTimeInForeground ?? '0') ?? 0;
-        if (fgMs >= 1000) {
+        // Require at least 2 seconds in foreground in the last 10 seconds
+        if (fgMs >= 2000) {
+          print('[InstagramMonitor] Foreground app detected: $pkg (${fgMs}ms in foreground)');
           return pkg;
         }
       }
-      return stats.first.packageName;
+      // If no app has significant foreground time, return null
+      print('[InstagramMonitor] No app with significant foreground time');
+      return null;
     } catch (e) {
       print('[InstagramMonitor] usage stats fallback error: $e');
       return null;
     }
+  }
+  
+  /// Check if a package is a launcher/home screen app
+  static bool _isLauncherApp(String pkg) {
+    // Common launcher package patterns
+    final launcherPatterns = [
+      'launcher',
+      'home',
+      'nexuslauncher',
+      'trebuchet',
+      'nova',
+      'action',
+      'apex',
+      'adw',
+      'holo',
+      'smart',
+      'go',
+      'miui',
+      'oneui',
+      'oxygen',
+      'coloros',
+      'funtouch',
+      'emui',
+    ];
+    
+    final pkgLower = pkg.toLowerCase();
+    return launcherPatterns.any((pattern) => pkgLower.contains(pattern));
   }
   
   static Future<void> _debugLogRecentEvents() async {
@@ -295,7 +397,7 @@ class InstagramMonitor {
       final end = DateTime.now();
       final start = end.subtract(const Duration(seconds: 30));
       final events = await UsageStats.queryEvents(start, end);
-      if (events == null || events.isEmpty) {
+      if (events.isEmpty) {
         print('[InstagramMonitor] recent events: none');
         return;
       }

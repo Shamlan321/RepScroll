@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/time_bank_manager.dart';
+import '../services/stats_service.dart';
+import '../services/permission_service.dart';
+import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -11,9 +14,14 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final _dailyLimitController = TextEditingController();
-  final _pushupMinutesController = TextEditingController();
-  bool _isLoading = true;
+  double _dailyLimit = 30.0;
+  double _exchangeRate = 2.0;
+  int _timeRemaining = 0;
+  int _pushupsToday = 0;
+  int _timeEarned = 0;
+  int _timeUsed = 0;
+  Map<String, bool> _permissions = {};
+  bool _loading = true;
 
   @override
   void initState() {
@@ -21,159 +29,395 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _loadSettings();
   }
 
-  void _loadSettings() async {
-    final settingsProvider = Provider.of<SettingsProvider>(context, listen: false);
+  Future<void> _loadSettings() async {
     final dailyLimit = await TimeBankManager.getDailyLimitMinutes();
-    final pushupMinutesPerRep = await TimeBankManager.getPushupMinutesPerRep();
+    final exchangeRate = await TimeBankManager.getPushupMinutesPerRep();
+    final balanceSeconds = await TimeBankManager.getBalanceSeconds();
+    final pushups = await StatsService.getTodayPushups();
+    final earned = await StatsService.getTodayTimeEarned();
+    final used = await StatsService.getTodayTimeUsed();
+    final permSummary = await PermissionService.statusSummary();
 
     setState(() {
-      _dailyLimitController.text = dailyLimit.toString();
-      _pushupMinutesController.text = pushupMinutesPerRep.toStringAsFixed(2);
-      _isLoading = false;
+      _dailyLimit = dailyLimit.toDouble();
+      _exchangeRate = exchangeRate;
+      _timeRemaining = balanceSeconds ~/ 60;
+      _pushupsToday = pushups;
+      _timeEarned = earned;
+      _timeUsed = used;
+      _permissions = permSummary;
+      _loading = false;
     });
   }
 
-  void _saveSettings() async {
-    final dailyLimit = int.tryParse(_dailyLimitController.text);
-    final pushupMinutes = double.tryParse(_pushupMinutesController.text);
+  Future<void> _saveDailyLimit() async {
+    final provider = Provider.of<SettingsProvider>(context, listen: false);
+    await provider.setDailyLimitMinutes(_dailyLimit.round());
+  }
 
-    if (dailyLimit == null || dailyLimit <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid daily limit (greater than 0)')),
-      );
-      return;
-    }
 
-    if (pushupMinutes == null || pushupMinutes <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid pushup conversion rate (greater than 0)')),
-      );
-      return;
-    }
-
-    setState(() {
-      _isLoading = true;
-    });
-
-    try {
-      final settingsProvider = Provider.of<SettingsProvider>(context, listen: false);
-      
-      // Save daily limit
-      await settingsProvider.setDailyLimitMinutes(dailyLimit);
-      
-      // Save pushup conversion rate
-      await TimeBankManager.setPushupMinutesPerRep(pushupMinutes);
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Settings saved successfully!')),
-      );
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error saving settings: $e')),
-      );
-    } finally {
-      setState(() {
-        _isLoading = false;
-      });
+  Future<void> _resetStats() async {
+    // Show confirmation dialog
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.cardBackground,
+        title: Text(
+          'Reset Stats',
+          style: AppTheme.heading4,
+        ),
+        content: Text(
+          'Are you sure you want to reset today\'s statistics?',
+          style: AppTheme.bodySmall,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(
+              'Cancel',
+              style: AppTheme.bodySmall.copyWith(color: AppTheme.textGray400),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(
+              'Reset',
+              style: AppTheme.bodySmall.copyWith(color: AppTheme.dangerRed),
+            ),
+          ),
+        ],
+      ),
+    );
+    
+    if (confirmed == true) {
+      await StatsService.resetTodayStats();
+      await _loadSettings();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Stats reset successfully',
+              style: AppTheme.bodySmall,
+            ),
+            backgroundColor: AppTheme.cardBackground,
+          ),
+        );
+      }
     }
   }
 
-  @override
-  void dispose() {
-    _dailyLimitController.dispose();
-    _pushupMinutesController.dispose();
-    super.dispose();
+  Future<void> _recheckPermissions() async {
+    await PermissionService.ensureAllRequired();
+    await _loadSettings();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+    if (_loading) {
+      return Scaffold(
+        backgroundColor: AppTheme.primaryBackground,
+        body: const Center(child: CircularProgressIndicator()),
       );
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Settings'),
-        backgroundColor: Colors.blue,
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Daily Starting Limit',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _dailyLimitController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Minutes',
-                hintText: 'Enter daily starting limit in minutes',
-                border: OutlineInputBorder(),
-                suffixText: 'minutes',
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Pushup Conversion Rate',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _pushupMinutesController,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Minutes per pushup',
-                hintText: 'Enter minutes earned per pushup',
-                border: OutlineInputBorder(),
-                suffixText: 'minutes per pushup',
-              ),
-            ),
-            const SizedBox(height: 32),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _isLoading ? null : _saveSettings,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blue,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                ),
-                child: _isLoading
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text(
-                        'Save Settings',
-                        style: TextStyle(fontSize: 16, color: Colors.white),
-                      ),
-              ),
-            ),
-            const Spacer(),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.grey[200],
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: AppTheme.primaryBackground,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTheme.spacing6,
+            vertical: AppTheme.spacing12,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Header
+              Row(
                 children: [
-                  const Text(
-                    'Current Settings:',
-                    style: TextStyle(fontWeight: FontWeight.bold),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.arrow_back, color: AppTheme.textWhite),
                   ),
-                  const SizedBox(height: 8),
-                  Text('Daily limit: ${_dailyLimitController.text} minutes'),
-                  Text('1 pushup = ${_pushupMinutesController.text} minutes'),
+                  Text(
+                    'Settings',
+                    style: AppTheme.heading3,
+                  ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: AppTheme.spacing8),
+              // Scrollable content
+              Expanded(
+                child: ListView(
+                  children: [
+                    // Instagram Time Section
+                    _SectionHeader('Instagram Time'),
+                    const SizedBox(height: AppTheme.spacing4),
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: AppTheme.cardDecoration,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Daily Limit',
+                            style: AppTheme.bodySmall.copyWith(
+                              color: AppTheme.textWhite,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: AppTheme.spacing2),
+                          Slider(
+                            value: _dailyLimit,
+                            min: 0,
+                            max: 180,
+                            divisions: 36,
+                            activeColor: AppTheme.primaryAccent,
+                            inactiveColor: AppTheme.cardBackground,
+                            onChanged: (value) {
+                              setState(() {
+                                _dailyLimit = value;
+                              });
+                              _saveDailyLimit();
+                            },
+                          ),
+                          Text(
+                            '${_dailyLimit.round()} minutes',
+                            style: AppTheme.bodySmall.copyWith(
+                              color: AppTheme.primaryAccent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const Divider(
+                            color: AppTheme.secondaryBackground,
+                            thickness: 1,
+                            height: AppTheme.spacing4,
+                          ),
+                          Text(
+                            'Exchange Rate',
+                            style: AppTheme.bodySmall.copyWith(
+                              color: AppTheme.textWhite,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: AppTheme.spacing2),
+                          Text(
+                            '1 pushup = ${_exchangeRate.toStringAsFixed(1)} minutes',
+                            style: AppTheme.bodySmall.copyWith(
+                              color: AppTheme.primaryAccent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppTheme.spacing8),
+                    // Statistics Section
+                    _SectionHeader('Statistics'),
+                    const SizedBox(height: AppTheme.spacing4),
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: AppTheme.cardDecoration,
+                      child: Column(
+                        children: [
+                          _StatRow('Time Remaining', '${_timeRemaining}m'),
+                          const SizedBox(height: AppTheme.spacing3),
+                          _StatRow('Pushups Today', _pushupsToday.toString()),
+                          const SizedBox(height: AppTheme.spacing3),
+                          _StatRow('Time Earned', '${_timeEarned}m'),
+                          const SizedBox(height: AppTheme.spacing3),
+                          _StatRow('Time Used', '${_timeUsed}m'),
+                          const SizedBox(height: AppTheme.spacing2),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: _resetStats,
+                              style: AppTheme.outlineButtonStyle.copyWith(
+                                side: WidgetStateProperty.all(
+                                  const BorderSide(color: AppTheme.borderGray),
+                                ),
+                              ),
+                              child: Text(
+                                'Reset Stats',
+                                style: AppTheme.bodySmall.copyWith(
+                                  color: AppTheme.textGray400,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppTheme.spacing8),
+                    // Permissions Section
+                    _SectionHeader('Permissions'),
+                    const SizedBox(height: AppTheme.spacing4),
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: AppTheme.cardDecoration,
+                      child: Column(
+                        children: [
+                          _PermissionRow('Camera Access', _permissions['camera'] ?? false),
+                          const SizedBox(height: AppTheme.spacing3),
+                          _PermissionRow('Display Over Apps', _permissions['overlay'] ?? false),
+                          const SizedBox(height: AppTheme.spacing3),
+                          _PermissionRow('Usage Access', _permissions['usage_access'] ?? false),
+                          const SizedBox(height: AppTheme.spacing3),
+                          _PermissionRow('Notifications', _permissions['notification'] ?? false),
+                          const SizedBox(height: AppTheme.spacing3),
+                          _PermissionRow('Background Running', true),
+                          const SizedBox(height: AppTheme.spacing2),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: _recheckPermissions,
+                              style: AppTheme.outlineButtonStyle.copyWith(
+                                side: WidgetStateProperty.all(
+                                  const BorderSide(color: AppTheme.primaryAccent),
+                                ),
+                              ),
+                              child: Text(
+                                'Recheck Permissions',
+                                style: AppTheme.bodySmall.copyWith(
+                                  color: AppTheme.primaryAccent,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppTheme.spacing8),
+                    // About Section
+                    _SectionHeader('About'),
+                    const SizedBox(height: AppTheme.spacing4),
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: AppTheme.cardDecoration,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Version 1.0.0',
+                            style: AppTheme.labelSmall,
+                          ),
+                          const SizedBox(height: AppTheme.spacing3),
+                          Row(
+                            children: [
+                              TextButton(
+                                onPressed: () {
+                                  // Terms of Service
+                                },
+                                child: Text(
+                                  'Terms of Service',
+                                  style: AppTheme.bodySmall.copyWith(
+                                    color: AppTheme.primaryAccent,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  // Privacy Policy
+                                },
+                                child: Text(
+                                  'Privacy Policy',
+                                  style: AppTheme.bodySmall.copyWith(
+                                    color: AppTheme.primaryAccent,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final String title;
+
+  const _SectionHeader(this.title);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      title,
+      style: AppTheme.bodyMedium.copyWith(
+        color: AppTheme.textGray400,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+  }
+}
+
+class _StatRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _StatRow(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: AppTheme.labelSmall,
+        ),
+        Text(
+          value,
+          style: AppTheme.bodySmall.copyWith(
+            color: AppTheme.textWhite,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PermissionRow extends StatelessWidget {
+  final String name;
+  final bool granted;
+
+  const _PermissionRow(this.name, this.granted);
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          name,
+          style: AppTheme.bodySmall.copyWith(
+            color: AppTheme.textWhite,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: AppTheme.successGreen,
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.check,
+            size: 12,
+            color: AppTheme.textBlack,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'dart:math' as math;
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import '../services/pushup_detector.dart';
 import '../services/time_bank_manager.dart';
+import '../theme/app_theme.dart';
 
 class ExerciseScreen extends StatefulWidget {
   const ExerciseScreen({super.key});
@@ -147,8 +147,8 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
           break;
         case InputImageRotation.rotation0deg:
         case InputImageRotation.rotation180deg:
-        default:
           _imageSize = Size(size.width, size.height);
+          break;
       }
       // Debug
       // ignore: avoid_print
@@ -173,143 +173,170 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
     }
 
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: Center(
-        child: Builder(builder: (context) {
-          final orientation = MediaQuery.of(context).orientation;
-          final pv = _cameraController!.value.previewSize!;
-          final double previewW = orientation == Orientation.portrait ? pv.height : pv.width;
-          final double previewH = orientation == Orientation.portrait ? pv.width : pv.height;
+      backgroundColor: AppTheme.secondaryBackground,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Camera Preview
+          Center(
+            child: Builder(builder: (context) {
+              final orientation = MediaQuery.of(context).orientation;
+              final pv = _cameraController!.value.previewSize!;
+              final double previewW = orientation == Orientation.portrait ? pv.height : pv.width;
+              final double previewH = orientation == Orientation.portrait ? pv.width : pv.height;
 
-          return ClipRect(
-            child: FittedBox(
-              fit: BoxFit.cover,
-              child: SizedBox(
-                width: previewW,
-                height: previewH,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    CameraPreview(_cameraController!),
-                    CustomPaint(
-                      painter: _PosePainter(
-                        pose: _currentPose,
-                        imageSize: _imageSize,
-                        flipHorizontal: _cameraController!.description.lensDirection == CameraLensDirection.front,
-                      ),
-                    ),
-                    // Counter overlay
-                    Positioned(
-                top: 100,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Column(
-                    children: [
-                      Text(
-                        '$_currentCount',
-                        style: const TextStyle(
-                          fontSize: 120,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                          shadows: [
-                            Shadow(
-                              blurRadius: 10.0,
-                              color: Colors.black,
-                              offset: Offset(2.0, 2.0),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Text(
-                        'PUSHUPS',
-                        style: TextStyle(
-                          fontSize: 24,
-                          color: Colors.white,
-                          letterSpacing: 2,
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      Text(
-                        '$_currentCount pushups = $_earnedMinutes minutes',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          color: Colors.greenAccent,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-                    // Stage indicator pill
-                    Positioned(
-                bottom: 150,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: _currentStage == 'down'
-                          ? Colors.green.withOpacity(0.8)
-                          : Colors.orange.withOpacity(0.8),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+              return ClipRect(
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  child: SizedBox(
+                    width: previewW,
+                    height: previewH,
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
+                        CameraPreview(_cameraController!),
+                        // Gradient overlay
                         Container(
-                          width: 12,
-                          height: 12,
                           decoration: BoxDecoration(
-                            color: _currentPose != null ? Colors.lightGreenAccent : Colors.red,
-                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.black.withOpacity(0.6),
+                                Colors.transparent,
+                                Colors.black.withOpacity(0.8),
+                              ],
+                              stops: const [0.0, 0.5, 1.0],
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _currentStage.toUpperCase(),
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                        CustomPaint(
+                          painter: _PosePainter(
+                            pose: _currentPose,
+                            imageSize: _imageSize,
+                            flipHorizontal: _cameraController!.description.lensDirection == CameraLensDirection.front,
                           ),
                         ),
                       ],
                     ),
                   ),
                 ),
+              );
+            }),
+          ),
+          // Top Section
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTheme.spacing6,
+                vertical: AppTheme.spacing12,
               ),
-                    // Done button
-                    Positioned(
-                bottom: 50,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(context);
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blue,
-                      padding: const EdgeInsets.symmetric(horizontal: 50, vertical: 15),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(30),
+              child: Column(
+                children: [
+                  // Close Button
+                  Align(
+                    alignment: Alignment.topLeft,
+                    child: IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close, color: AppTheme.textWhite),
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.black.withOpacity(0.3),
+                        shape: const CircleBorder(),
                       ),
                     ),
-                    child: const Text(
-                      'DONE',
-                      style: TextStyle(fontSize: 20, color: Colors.white),
-                    ),
                   ),
+                  const SizedBox(height: AppTheme.spacing8),
+                  // Pushup Count Display
+                  Column(
+                    children: [
+                      Text(
+                        '$_currentCount',
+                        style: AppTheme.heading1.copyWith(
+                          fontSize: 120,
+                          height: 1.0,
+                        ),
+                      ),
+                      const SizedBox(height: AppTheme.spacing2),
+                      Text(
+                        'PUSHUPS',
+                        style: AppTheme.bodyLarge.copyWith(
+                          fontSize: 24,
+                          color: AppTheme.textGray300,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: AppTheme.spacing4),
+                      // Green Badge
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTheme.spacing6,
+                          vertical: AppTheme.spacing2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.successGreen,
+                          borderRadius: BorderRadius.circular(AppTheme.radius2xl),
+                        ),
+                        child: Text(
+                          '$_currentCount reps = $_earnedMinutes minutes',
+                          style: AppTheme.labelMedium.copyWith(
+                            color: AppTheme.textBlack,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // Bottom Section
+          SafeArea(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTheme.spacing6,
+                  vertical: AppTheme.spacing12,
                 ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Position Indicator
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTheme.spacing8,
+                        vertical: AppTheme.spacing3,
+                      ),
+                      decoration: AppTheme.warningBadgeDecoration,
+                      child: Text(
+                        _currentStage.toUpperCase(),
+                        style: AppTheme.bodyLarge.copyWith(
+                          fontSize: 20,
+                          color: AppTheme.textBlack,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppTheme.spacing6),
+                    // Done Button
+                    SizedBox(
+                      width: double.infinity,
+                      height: 56,
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: AppTheme.primaryButtonStyleLarge,
+                        child: Text(
+                          'DONE',
+                          style: AppTheme.labelLarge,
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
-          );
-        }),
+          ),
+        ],
       ),
     );
   }

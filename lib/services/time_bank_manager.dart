@@ -1,6 +1,7 @@
 // TimeBankManager - manages time balance and daily reset
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'stats_service.dart';
 
 class TimeBankManager {
   static const String _keyBalanceSeconds = 'time_balance_seconds';
@@ -46,6 +47,10 @@ class TimeBankManager {
     final conversionRate = await getPushupMinutesPerRep();
     final minutesToAdd = pushupCount * conversionRate;
     await addMinutes(minutesToAdd.round());
+    
+    // Track stats
+    await StatsService.addPushups(pushupCount);
+    await StatsService.addTimeEarned(minutesToAdd.round());
   }
 
   // Deduct one second (called every second during Instagram usage)
@@ -58,6 +63,12 @@ class TimeBankManager {
     final newBalance = currentSeconds - 1;
     await prefs.setInt(_keyBalanceSeconds, newBalance);
     _balanceController.add(newBalance);
+    
+    // Track time used (every 60 seconds = 1 minute)
+    if (newBalance % 60 == 0) {
+      await StatsService.addTimeUsed(60);
+    }
+    
     return true; // Time successfully deducted
   }
 
