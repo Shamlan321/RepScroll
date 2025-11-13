@@ -2,6 +2,7 @@
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:usage_stats/usage_stats.dart';
+import 'package:flutter/services.dart';
 
 class PermissionService {
   // Request CAMERA runtime permission
@@ -100,17 +101,41 @@ class PermissionService {
     return coreOk && usageOk && overlayOk;
   }
 
+  // Check Accessibility Service permission
+  static Future<bool> isAccessibilityGranted() async {
+    try {
+      const MethodChannel channel = MethodChannel('com.fitscroll.app/accessibility');
+      final result = await channel.invokeMethod<bool>('isAccessibilityEnabled');
+      return result ?? false;
+    } catch (e) {
+      print('[PermissionService] Error checking accessibility: $e');
+      return false;
+    }
+  }
+
+  // Open Accessibility Settings
+  static Future<void> openAccessibilitySettings() async {
+    try {
+      const MethodChannel channel = MethodChannel('com.fitscroll.app/accessibility');
+      await channel.invokeMethod('openAccessibilitySettings');
+    } catch (e) {
+      print('[PermissionService] Error opening accessibility settings: $e');
+    }
+  }
+
   // Retrieve a snapshot of all statuses
   static Future<Map<String, bool>> statusSummary() async {
     final cam = await Permission.camera.status;
     final noti = await Permission.notification.status;
     final usage = await isUsageAccessGranted();
     final overlay = await isOverlayGranted();
+    final accessibility = await isAccessibilityGranted();
     return {
       'camera': cam.isGranted,
       'notification': noti.isGranted || noti.isLimited,
       'usage_access': usage,
       'overlay': overlay,
+      'accessibility': accessibility,
     };
   }
 }

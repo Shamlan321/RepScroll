@@ -1,15 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/time_bank_manager.dart';
-import '../utils/constants.dart';
 
 class SettingsProvider extends ChangeNotifier {
   SettingsProvider() {
     load();
   }
 
-  int _dailyLimitMinutes = 30;
-  double _pushupMinutesPerRep = 0.167; // Default: 10 seconds = ~0.167 minutes
+  int _dailyLimitMinutes = 1;
+  double _pushupMinutesPerRep = 3.0; // Default: 1 pushup = 3 minutes
   bool _loading = true;
 
   int get dailyLimitMinutes => _dailyLimitMinutes;
@@ -23,7 +22,7 @@ class SettingsProvider extends ChangeNotifier {
     _dailyLimitMinutes = minutes;
     
     final prefs = await SharedPreferences.getInstance();
-    _pushupMinutesPerRep = prefs.getDouble('pushup_minutes_per_rep') ?? 0.167;
+    _pushupMinutesPerRep = prefs.getDouble('pushup_minutes_per_rep') ?? 3.0;
     
     _loading = false;
     notifyListeners();

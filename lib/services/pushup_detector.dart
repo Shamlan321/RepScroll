@@ -1,10 +1,12 @@
 // PushupDetector - ML Kit based pushup counter
+// Note: This detector only counts pushups and displays them.
+// Pushups are saved to TimeBankManager only when user clicks "Done" in ExerciseScreen.
+// This prevents double-counting (once during detection, once on save).
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
-import 'time_bank_manager.dart';
 
 class PushupDetector {
   final PoseDetector _poseDetector = PoseDetector(
@@ -173,7 +175,8 @@ class PushupDetector {
         _lastRepTime = now;
         _count++;
         _countController.add(_count);
-        TimeBankManager.addPushups(1);
+        // Don't add pushups here - they will be saved when user clicks "Done"
+        // This prevents double-counting (once during detection, once on save)
         // ignore: avoid_print
         print('[PushupDetector] ✅ Pushup #$_count counted on UP transition! (angle: ${_smoothedElbowAngle!.toInt()}°)');
       } else {
@@ -259,8 +262,8 @@ class PushupDetector {
       _pushupCount++;
       onPushupCountChanged?.call(_pushupCount);
       
-      // Add time using dynamic conversion rate
-      TimeBankManager.addPushups(1);
+      // Don't add pushups here - they will be saved when user clicks "Done"
+      // This prevents double-counting
       
       if (kDebugMode) {
         print('[PushupDetector] Count: $_pushupCount');

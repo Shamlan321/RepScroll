@@ -4,6 +4,7 @@ import '../providers/settings_provider.dart';
 import '../services/time_bank_manager.dart';
 import '../services/stats_service.dart';
 import '../services/permission_service.dart';
+import '../services/blocked_apps_service.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -14,7 +15,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  double _dailyLimit = 30.0;
+  double _dailyLimit = 1.0;
   double _exchangeRate = 2.0;
   int _timeRemaining = 0;
   int _pushupsToday = 0;
@@ -22,6 +23,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int _timeUsed = 0;
   Map<String, bool> _permissions = {};
   bool _loading = true;
+  int _blockedAppsCount = 0;
 
   @override
   void initState() {
@@ -37,6 +39,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final earned = await StatsService.getTodayTimeEarned();
     final used = await StatsService.getTodayTimeUsed();
     final permSummary = await PermissionService.statusSummary();
+    final blockedApps = await BlockedAppsService.getBlockedApps();
 
     setState(() {
       _dailyLimit = dailyLimit.toDouble();
@@ -46,13 +49,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _timeEarned = earned;
       _timeUsed = used;
       _permissions = permSummary;
+      _blockedAppsCount = blockedApps.length;
       _loading = false;
     });
   }
 
   Future<void> _saveDailyLimit() async {
     final provider = Provider.of<SettingsProvider>(context, listen: false);
-    await provider.setDailyLimitMinutes(_dailyLimit.round());
+    // Save the daily limit and reset balance to the new limit
+    await provider.setDailyLimitMinutes(_dailyLimit.round(), resetBalance: true);
+    // Reload settings to reflect the change
+    await _loadSettings();
   }
 
 
@@ -93,7 +100,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await StatsService.resetTodayStats();
       await _loadSettings();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               'Stats reset successfully',
@@ -128,9 +135,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             horizontal: AppTheme.spacing6,
             vertical: AppTheme.spacing12,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
               // Header
               Row(
                 children: [
@@ -149,8 +156,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Expanded(
                 child: ListView(
                   children: [
-                    // Instagram Time Section
-                    _SectionHeader('Instagram Time'),
+                    // Blocked Apps Section
+                    _SectionHeader('Blocked Apps'),
+                    const SizedBox(height: AppTheme.spacing4),
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: AppTheme.cardDecoration,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Manage Blocked Apps',
+                                style: AppTheme.bodySmall.copyWith(
+                                  color: AppTheme.textWhite,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (_blockedAppsCount > 0)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppTheme.spacing3,
+                                    vertical: AppTheme.spacing1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.primaryAccent,
+                                    borderRadius: BorderRadius.circular(AppTheme.radius2xl),
+                                  ),
+                                  child: Text(
+                                    '$_blockedAppsCount selected',
+                                    style: AppTheme.labelSmall.copyWith(
+                                      color: AppTheme.textBlack,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: AppTheme.spacing3),
+                          Text(
+                            'Select which apps should be restricted. All selected apps share the same time limit.',
+                            style: AppTheme.labelSmall,
+                          ),
+                          const SizedBox(height: AppTheme.spacing4),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                await Navigator.of(context).pushNamed('/app-selection');
+                                // Reload settings to update blocked apps count
+                                await _loadSettings();
+                              },
+                              icon: const Icon(Icons.apps, color: AppTheme.primaryAccent),
+                              label: Text(
+                                'Select Apps',
+                                style: AppTheme.bodySmall.copyWith(
+                                  color: AppTheme.primaryAccent,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              style: AppTheme.outlineButtonStyle.copyWith(
+                                side: WidgetStateProperty.all(
+                                  const BorderSide(color: AppTheme.primaryAccent),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppTheme.spacing8),
+                    // Time Settings Section
+                    _SectionHeader('Time Settings'),
                     const SizedBox(height: AppTheme.spacing4),
                     Container(
                       padding: const EdgeInsets.all(20),
@@ -227,8 +306,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(height: AppTheme.spacing3),
                           _StatRow('Time Used', '${_timeUsed}m'),
                           const SizedBox(height: AppTheme.spacing2),
-                          SizedBox(
-                            width: double.infinity,
+            SizedBox(
+              width: double.infinity,
                             child: OutlinedButton(
                               onPressed: _resetStats,
                               style: AppTheme.outlineButtonStyle.copyWith(
@@ -290,12 +369,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     // About Section
                     _SectionHeader('About'),
                     const SizedBox(height: AppTheme.spacing4),
-                    Container(
+            Container(
                       padding: const EdgeInsets.all(20),
                       decoration: AppTheme.cardDecoration,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                           Text(
                             'Version 1.0.0',
                             style: AppTheme.labelSmall,
@@ -332,12 +411,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                       ),
                     ),
-                  ],
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
+      ),
       ),
     );
   }

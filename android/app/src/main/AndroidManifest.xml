@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Required for installed_apps package to query all installed apps -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
 
     <application
         android:label="FitScroll"
@@ -54,6 +56,20 @@
         <service
             android:name="com.pravera.flutter_overlay_window.OverlayService"
             android:exported="false" />
+
+        <!-- Accessibility Service for real-time Instagram detection -->
+        <service
+            android:name=".InstagramAccessibilityService"
+            android:exported="true"
+            android:label="RepScroll App Monitor"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/instagram_accessibility_service_config" />
+        </service>
 
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

@@ -12,7 +12,7 @@ class AppConstants {
   static const String instagramPackage = 'com.instagram.android';
 
   // Defaults
-  static const int defaultDailyLimitMinutes = 30;
+  static const int defaultDailyLimitMinutes = 1;
   static const int pushupSecondsPerRep = 10; // MVP exchange rate
 
   // Polling intervals

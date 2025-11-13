@@ -13,6 +13,8 @@ import androidx.work.WorkManager
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OutOfQuotaPolicy
 import kotlin.jvm.JvmStatic
+import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
 
 class MainActivity : FlutterActivity() {
     private var flutterEngine: FlutterEngine? = null
@@ -40,6 +42,39 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         this.flutterEngine = flutterEngine
         
+        // Setup accessibility service method channel
+        val accessibilityChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.fitscroll.app/accessibility")
+        InstagramAccessibilityService.methodChannel = accessibilityChannel
+        accessibilityChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isAccessibilityEnabled" -> {
+                    result.success(isAccessibilityServiceEnabled())
+                }
+                "openAccessibilitySettings" -> {
+                    openAccessibilitySettings()
+                    result.success(null)
+                }
+                "updateBlockedApps" -> {
+                    val apps = call.arguments as? List<*> ?: emptyList<Any>()
+                    val appStrings = apps.mapNotNull { it as? String }
+                    com.fitscroll.app.InstagramAccessibilityService.updateBlockedApps(appStrings)
+                    result.success(null)
+                }
+                "getInstalledApps" -> {
+                    try {
+                        val apps = getInstalledApps()
+                        result.success(apps)
+                    } catch (e: Exception) {
+                        android.util.Log.e("MainActivity", "Error getting installed apps: ${e.message}", e)
+                        result.error("GET_APPS_ERROR", e.message, null)
+                    }
+                }
+                else -> {
+                    result.notImplemented()
+                }
+            }
+        }
+        
         // Setup overlay method channel
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel?.setMethodCallHandler { call, result ->
@@ -49,10 +84,17 @@ class MainActivity : FlutterActivity() {
                     if (checkOverlayPermission()) {
                         android.util.Log.d("MainActivity", "Overlay permission granted")
                         
-                        // Use WorkManager to show overlay from background
-                        // WorkManager can trigger work even when app is backgrounded
-                        // The service is already running (started in onResume), we just need to tell it to show overlay
-                        scheduleShowOverlayWork()
+                        // Get package name from arguments if provided
+                        val arguments = call.arguments as? Map<*, *>
+                        val packageName = arguments?.get("packageName") as? String
+                        
+                        // Send intent to overlay service with package name
+                        val intent = Intent(this@MainActivity, com.fitscroll.app.OverlayService::class.java)
+                        intent.action = "SHOW_OVERLAY"
+                        if (packageName != null && packageName.isNotEmpty()) {
+                            intent.putExtra("packageName", packageName)
+                        }
+                        startService(intent)
                         
                         result.success(true)
                     } else {
@@ -161,21 +203,137 @@ class MainActivity : FlutterActivity() {
         }
     }
     
-    private fun scheduleShowOverlayWork() {
-        // Use WorkManager to show overlay from background
-        // WorkManager can start expedited work even when app is backgrounded
-        // Since the service is already running, we just need to send it an intent
-        val workRequest = OneTimeWorkRequestBuilder<com.fitscroll.app.ShowOverlayWorker>()
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            .build()
+        private fun scheduleShowOverlayWork() {
+            // Use WorkManager to show overlay from background
+            // WorkManager can start expedited work even when app is backgrounded
+            // Since the service is already running, we just need to send it an intent
+            val workRequest = OneTimeWorkRequestBuilder<com.fitscroll.app.ShowOverlayWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            
+            WorkManager.getInstance(this)
+                .enqueueUniqueWork(
+                    "showOverlay",
+                    ExistingWorkPolicy.REPLACE,
+                    workRequest
+                )
+            
+            android.util.Log.d("MainActivity", "Scheduled WorkManager to show overlay")
+        }
         
-        WorkManager.getInstance(this)
-            .enqueueUniqueWork(
-                "showOverlay",
-                ExistingWorkPolicy.REPLACE,
-                workRequest
+        private fun isAccessibilityServiceEnabled(): Boolean {
+            val serviceName = ComponentName(this, InstagramAccessibilityService::class.java).flattenToString()
+            val enabledServices = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            val isAccessibilityEnabled = Settings.Secure.getInt(
+                contentResolver,
+                Settings.Secure.ACCESSIBILITY_ENABLED,
+                0
             )
+            return isAccessibilityEnabled == 1 && enabledServices.contains(serviceName)
+        }
         
-        android.util.Log.d("MainActivity", "Scheduled WorkManager to show overlay")
+        private fun openAccessibilitySettings() {
+            try {
+                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                startActivity(intent)
+            } catch (e: Exception) {
+                android.util.Log.e("MainActivity", "Error opening accessibility settings: ${e.message}", e)
+            }
+        }
+        
+        private fun getInstalledApps(): List<Map<String, Any>> {
+            val apps = mutableListOf<Map<String, Any>>()
+            val installedPackages = mutableSetOf<String>()
+            
+            try {
+                val pm = this.packageManager
+                val selfPackage = this.packageName
+                
+                // Use LauncherApps service to get only launchable apps (like DigiPaws)
+                // This automatically filters out system services and non-launchable apps
+                val launcherApps = getSystemService(android.content.pm.LauncherApps::class.java)
+                val profiles = launcherApps.profiles
+                
+                // Load installed apps from all profiles (including work profile)
+                for (profile in profiles) {
+                    val launcherActivities = launcherApps.getActivityList(null, profile)
+                    val appInfos = launcherActivities
+                        .mapNotNull { it.applicationInfo }
+                        .filter { it.packageName != selfPackage }
+                    
+                    appInfos.forEach { appInfo ->
+                        if (!installedPackages.contains(appInfo.packageName)) {
+                            installedPackages.add(appInfo.packageName)
+                            
+                            val appName = appInfo.loadLabel(pm).toString()
+                            
+                            // Get app icon and convert to base64
+                            val icon = appInfo.loadIcon(pm)
+                            val iconBase64 = drawableToBase64(icon)
+                            
+                            apps.add(mapOf(
+                                "packageName" to appInfo.packageName,
+                                "appName" to appName,
+                                "iconBase64" to (iconBase64 ?: "")
+                            ))
+                        }
+                    }
+                }
+                
+                // Sort by app name
+                apps.sortBy { (it["appName"] as String).lowercase() }
+            } catch (e: Exception) {
+                android.util.Log.e("MainActivity", "Error getting installed apps: ${e.message}", e)
+            }
+            return apps
+        }
+        
+        private fun drawableToBase64(drawable: android.graphics.drawable.Drawable): String? {
+            return try {
+                val bitmap = when (drawable) {
+                    is android.graphics.drawable.BitmapDrawable -> {
+                        drawable.bitmap ?: return null
+                    }
+                    else -> {
+                        // Convert drawable to bitmap
+                        val width = drawable.intrinsicWidth.coerceAtLeast(1).coerceAtMost(512)
+                        val height = drawable.intrinsicHeight.coerceAtLeast(1).coerceAtMost(512)
+                        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+                        val canvas = android.graphics.Canvas(bitmap)
+                        drawable.setBounds(0, 0, width, height)
+                        drawable.draw(canvas)
+                        bitmap
+                    }
+                }
+                
+                // Resize to reasonable size for transmission (64x64 for better quality)
+                val targetSize = 64
+                val resizedBitmap = if (bitmap.width != targetSize || bitmap.height != targetSize) {
+                    android.graphics.Bitmap.createScaledBitmap(bitmap, targetSize, targetSize, true)
+                } else {
+                    bitmap
+                }
+                
+                // Convert to base64 with PNG compression
+                val outputStream = java.io.ByteArrayOutputStream()
+                resizedBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 85, outputStream)
+                val byteArray = outputStream.toByteArray()
+                
+                // Clean up bitmaps if we created a resized one
+                if (resizedBitmap != bitmap) {
+                    resizedBitmap.recycle()
+                }
+                if (bitmap != drawable && drawable !is android.graphics.drawable.BitmapDrawable) {
+                    bitmap.recycle()
+                }
+                
+                android.util.Base64.encodeToString(byteArray, android.util.Base64.NO_WRAP)
+            } catch (e: Exception) {
+                android.util.Log.e("MainActivity", "Error converting drawable to base64: ${e.message}", e)
+                null
+            }
+        }
     }
-}

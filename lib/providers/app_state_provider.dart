@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import '../services/instagram_monitor.dart';
+import '../services/app_usage_monitor.dart';
 import '../services/permission_service.dart';
 
 /// AppStateProvider - central app status and permission orchestration.
@@ -59,7 +59,7 @@ class AppStateProvider extends ChangeNotifier {
   /// Start the Instagram monitoring loop if not already running.
   void startMonitoring() {
     if (_monitoring) return;
-    InstagramMonitor.start();
+    AppUsageMonitor.start();
     _monitoring = true;
     notifyListeners();
   }
@@ -67,7 +67,7 @@ class AppStateProvider extends ChangeNotifier {
   /// Stop the Instagram monitoring loop if running.
   void stopMonitoring() {
     if (!_monitoring) return;
-    InstagramMonitor.stop();
+    AppUsageMonitor.stop();
     _monitoring = false;
     notifyListeners();
   }

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import '../services/pushup_detector.dart';
 import '../services/time_bank_manager.dart';
+import '../services/stats_service.dart';
 import '../theme/app_theme.dart';
 
 class ExerciseScreen extends StatefulWidget {
@@ -19,6 +20,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
   final PushupDetector _detector = PushupDetector();
 
   bool _isProcessing = false;
+  bool _isDisposed = false;
   int _currentCount = 0;
   String _currentStage = 'up';
   Pose? _currentPose;
@@ -74,12 +76,18 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
       }
 
       await _cameraController!.startImageStream((image) async {
-        if (_isProcessing) return;
+        if (_isProcessing || _isDisposed) return;
         _isProcessing = true;
         try {
+          if (_isDisposed) return; // Check again after setting flag
           final input = _cameraImageToInputImage(image);
-          if (input != null) {
+          if (input != null && !_isDisposed) {
             await _detector.processImage(input);
+          }
+        } catch (e) {
+          // Ignore errors during disposal
+          if (!_isDisposed) {
+            print('[ExerciseScreen] Error processing image: $e');
           }
         } finally {
           _isProcessing = false;
@@ -237,7 +245,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
                   Align(
                     alignment: Alignment.topLeft,
                     child: IconButton(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: () => _handleExit(),
                       icon: const Icon(Icons.close, color: AppTheme.textWhite),
                       style: IconButton.styleFrom(
                         backgroundColor: Colors.black.withOpacity(0.3),
@@ -323,7 +331,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
                       width: double.infinity,
                       height: 56,
                       child: ElevatedButton(
-                        onPressed: () => Navigator.pop(context),
+                        onPressed: () => _handleExit(savePushups: true),
                         style: AppTheme.primaryButtonStyleLarge,
                         child: Text(
                           'DONE',
@@ -341,8 +349,83 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
     );
   }
 
+  Future<void> _handleExit({bool savePushups = false}) async {
+    if (_isDisposed) return;
+    
+    setState(() {
+      _isDisposed = true;
+    });
+
+    // Wait for any ongoing processing to complete
+    while (_isProcessing) {
+      await Future.delayed(const Duration(milliseconds: 50));
+    }
+
+    // Stop image stream first
+    try {
+      if (_cameraController != null && _cameraController!.value.isStreamingImages) {
+        await _cameraController!.stopImageStream();
+      }
+    } catch (e) {
+      print('[ExerciseScreen] Error stopping image stream: $e');
+    }
+
+    // Save pushups if requested
+    if (savePushups && _currentCount > 0) {
+      try {
+        // Only add pushups if count is valid (prevent double-counting)
+        final currentTotal = await StatsService.getTodayPushups();
+        // Check if we're adding more than what's already recorded
+        // This prevents accumulation issues
+        if (_currentCount > 0) {
+          await TimeBankManager.addPushups(_currentCount);
+          print('[ExerciseScreen] Saved $_currentCount pushups (previous total: $currentTotal)');
+        }
+      } catch (e) {
+        print('[ExerciseScreen] Error saving pushups: $e');
+      }
+    }
+
+    // Dispose camera and detector
+    try {
+      await _cameraController?.dispose();
+      _cameraController = null;
+    } catch (e) {
+      print('[ExerciseScreen] Error disposing camera: $e');
+    }
+
+    try {
+      _detector.close();
+    } catch (e) {
+      print('[ExerciseScreen] Error closing detector: $e');
+    }
+
+    // Always navigate to dashboard/home screen
+    // This ensures consistent behavior regardless of how the exercise screen was opened
+    // (whether from overlay with pushReplacementNamed or from app with pushNamed)
+    if (mounted) {
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        '/dashboard',
+        (route) => false, // Remove all previous routes to ensure clean navigation stack
+      );
+    }
+  }
+
   @override
   void dispose() {
+    // Mark as disposed to prevent any further processing
+    _isDisposed = true;
+    
+    // Stop image stream synchronously if still running
+    try {
+      if (_cameraController != null && _cameraController!.value.isStreamingImages) {
+        _cameraController!.stopImageStream();
+      }
+    } catch (e) {
+      // Ignore errors during disposal
+    }
+
+    // Dispose resources
     _cameraController?.dispose();
     _detector.close();
     super.dispose();

@@ -75,7 +75,7 @@ class TimeBankManager {
   // Get daily limit setting
   static Future<int> getDailyLimitMinutes() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_keyDailyLimit) ?? 30; // Default 30 minutes
+    return prefs.getInt(_keyDailyLimit) ?? 1; // Default 1 minute
   }
 
   // Set daily limit
@@ -87,7 +87,7 @@ class TimeBankManager {
   // Get pushup conversion rate (minutes per pushup)
   static Future<double> getPushupMinutesPerRep() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getDouble(_keyPushupMinutesPerRep) ?? 0.167; // Default: 10 seconds = ~0.167 minutes
+    return prefs.getDouble(_keyPushupMinutesPerRep) ?? 3.0; // Default: 1 pushup = 3 minutes
   }
 
   // Set pushup conversion rate (minutes per pushup)

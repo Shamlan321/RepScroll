@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/permission_service.dart';
-import '../services/instagram_monitor.dart';
+import '../services/app_usage_monitor.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -32,7 +32,7 @@ class _SplashScreenState extends State<SplashScreen> {
         _status = 'Ready';
       });
       // Start Instagram monitoring now that permissions are granted.
-      InstagramMonitor.start();
+      AppUsageMonitor.start();
       Navigator.of(context).pushReplacementNamed('/dashboard');
     } else {
       setState(() {

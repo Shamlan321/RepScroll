@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'services/time_bank_manager.dart';
 import 'services/notification_service.dart';
-import 'services/instagram_monitor.dart';
+import 'services/app_usage_monitor.dart';
 import 'services/stats_service.dart';
 import 'widgets/circular_progress_ring.dart';
 import 'screens/splash_screen.dart';
@@ -13,16 +14,44 @@ import 'screens/onboarding/setup_screen.dart';
 import 'screens/exercise_screen.dart';
 import 'screens/block_overlay_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/app_selection_screen.dart';
 import 'screens/stats_screen.dart';
 import 'providers/settings_provider.dart';
-import 'utils/constants.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  
+  // Initialize FlutterForegroundTask to keep app alive in background
+  FlutterForegroundTask.init(
+    androidNotificationOptions: AndroidNotificationOptions(
+      channelId: 'fitscroll_monitor',
+      channelName: 'RepScroll Monitor',
+      channelDescription: 'Keeps RepScroll running to track Instagram usage',
+      channelImportance: NotificationChannelImportance.HIGH,
+      priority: NotificationPriority.HIGH,
+      iconData: const NotificationIconData(
+        resType: ResourceType.mipmap,
+        resPrefix: ResourcePrefix.ic,
+        name: 'launcher',
+      ),
+    ),
+    iosNotificationOptions: const IOSNotificationOptions(
+      showNotification: true,
+      playSound: false,
+    ),
+    foregroundTaskOptions: const ForegroundTaskOptions(
+      interval: 5000, // Check every 5 seconds
+      isOnceEvent: false,
+      autoRunOnBoot: true,
+      allowWakeLock: true,
+      allowWifiLock: true,
+    ),
+  );
+  
   await TimeBankManager.initialize();
   await NotificationService.initialize();
-  await InstagramMonitor.start();
+  await AppUsageMonitor.start();
 
   // Set up method channel for navigation from overlay
   const MethodChannel overlayChannel = MethodChannel('com.fitscroll.app/overlay');
@@ -169,6 +198,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           '/onboarding/setup': (context) => const SetupScreen(),
           '/exercise': (context) => const ExerciseScreen(),
           '/settings': (context) => const SettingsScreen(),
+          '/app-selection': (context) => const AppSelectionScreen(),
           '/stats': (context) => const StatsScreen(),
           '/block': (context) => const BlockOverlayScreen(),
           '/dashboard': (context) => const _DashboardPage(),
@@ -209,15 +239,16 @@ class _DashboardPage extends StatefulWidget {
   State<_DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<_DashboardPage> {
+class _DashboardPageState extends State<_DashboardPage> with WidgetsBindingObserver {
   int _balanceSeconds = 0;
   int _todayPushups = 0;
   int _todayTimeEarned = 0;
-  int _dailyLimitMinutes = 30;
+  int _dailyLimitMinutes = 1;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadData();
     TimeBankManager.balanceStream.listen((seconds) {
       setState(() {
@@ -226,19 +257,37 @@ class _DashboardPageState extends State<_DashboardPage> {
     });
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Refresh data when app resumes
+      _loadData();
+    }
+  }
+
   Future<void> _loadData() async {
-    final seconds = await TimeBankManager.getBalanceSeconds();
-    final limit = await TimeBankManager.getDailyLimitMinutes();
-    final pushups = await StatsService.getTodayPushups();
-    final timeEarned = await StatsService.getTodayTimeEarned();
-    
-    if (!mounted) return;
-    setState(() {
-      _balanceSeconds = seconds;
-      _dailyLimitMinutes = limit;
-      _todayPushups = pushups;
-      _todayTimeEarned = timeEarned;
-    });
+    try {
+      final seconds = await TimeBankManager.getBalanceSeconds();
+      final limit = await TimeBankManager.getDailyLimitMinutes();
+      final pushups = await StatsService.getTodayPushups();
+      final timeEarned = await StatsService.getTodayTimeEarned();
+      
+      if (!mounted) return;
+      setState(() {
+        _balanceSeconds = seconds;
+        _dailyLimitMinutes = limit;
+        _todayPushups = pushups;
+        _todayTimeEarned = timeEarned;
+      });
+    } catch (e) {
+      print('[Dashboard] Error loading data: $e');
+    }
   }
 
   @override
@@ -307,8 +356,10 @@ class _DashboardPageState extends State<_DashboardPage> {
                 width: double.infinity,
                 height: 64,
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).pushNamed('/exercise');
+                  onPressed: () async {
+                    await Navigator.of(context).pushNamed('/exercise');
+                    // Refresh data when returning from exercise screen
+                    _loadData();
                   },
                   icon: const Icon(Icons.fitness_center, size: 24),
                   label: Text(

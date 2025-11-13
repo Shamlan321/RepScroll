@@ -12,8 +12,8 @@ class PermissionsScreen extends StatefulWidget {
 class _PermissionsScreenState extends State<PermissionsScreen> {
   bool _cameraGranted = false;
   bool _notificationGranted = false;
-  bool _usageAccessGranted = false;
   bool _overlayGranted = false;
+  bool _accessibilityGranted = false;
   bool _loading = true;
 
   @override
@@ -30,8 +30,8 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
     setState(() {
       _cameraGranted = summary['camera'] ?? false;
       _notificationGranted = summary['notification'] ?? false;
-      _usageAccessGranted = summary['usage_access'] ?? false;
       _overlayGranted = summary['overlay'] ?? false;
+      _accessibilityGranted = summary['accessibility'] ?? false;
       _loading = false;
     });
   }
@@ -41,19 +41,19 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
     await _refreshStatuses();
   }
 
-  Future<void> _openUsageAccessSettings() async {
-    await PermissionService.openUsageAccessSettings();
-    await _refreshStatuses();
-  }
-
   Future<void> _requestOverlayPermission() async {
     await PermissionService.requestOverlay();
     await _refreshStatuses();
   }
 
+  Future<void> _requestAccessibilityPermission() async {
+    await PermissionService.openAccessibilitySettings();
+    await _refreshStatuses();
+  }
+
   void _continue() {
     final allGranted =
-        _cameraGranted && _notificationGranted && _usageAccessGranted && _overlayGranted;
+        _cameraGranted && _notificationGranted && _overlayGranted && _accessibilityGranted;
 
     if (!allGranted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -111,11 +111,11 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                           ),
                           const SizedBox(height: AppTheme.spacing4),
                           _PermissionCard(
-                            icon: Icons.bar_chart,
-                            title: 'Usage Access',
-                            description: 'Track Instagram usage',
-                            granted: _usageAccessGranted,
-                            onAction: _usageAccessGranted ? null : _openUsageAccessSettings,
+                            icon: Icons.accessibility_new,
+                            title: 'Accessibility Service',
+                            description: 'Detect when Instagram opens',
+                            granted: _accessibilityGranted,
+                            onAction: _accessibilityGranted ? null : _requestAccessibilityPermission,
                           ),
                           const SizedBox(height: AppTheme.spacing4),
                           _PermissionCard(

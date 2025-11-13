@@ -25,12 +25,12 @@ class NotificationService {
 
     await _notifications.initialize(initSettings);
 
-    // Create regular monitoring channel
+    // Create regular monitoring channel with high importance for unskippable notification
     const AndroidNotificationChannel channel = AndroidNotificationChannel(
       CHANNEL_ID,
       CHANNEL_NAME,
       description: CHANNEL_DESCRIPTION,
-      importance: Importance.low,
+      importance: Importance.high, // Changed from low to high for unskippable
       playSound: false,
       enableVibration: false,
     );
@@ -60,29 +60,41 @@ class NotificationService {
   static Future<void> updateNotification({
     required int minutesRemaining,
     required int secondsRemaining,
-    required bool instagramActive,
+    required bool blockedAppActive,
+    String? currentAppName,
   }) async {
     String content;
     int totalRemainingSeconds = minutesRemaining * 60 + secondsRemaining;
+    
+    // Get app display name (simplified - just use package name for now)
+    String appDisplayName = currentAppName ?? 'App';
+    // Try to extract readable name from package (e.g., com.instagram.android -> Instagram)
+    if (appDisplayName.contains('.')) {
+      final parts = appDisplayName.split('.');
+      if (parts.isNotEmpty) {
+        final lastPart = parts.last;
+        appDisplayName = lastPart[0].toUpperCase() + lastPart.substring(1);
+      }
+    }
 
     if (minutesRemaining == 0 && secondsRemaining == 0) {
-      content = 'Instagram blocked - Do pushups to unlock! 💪';
-    } else if (instagramActive) {
+      content = '$appDisplayName blocked - Do pushups to unlock! 💪';
+    } else if (blockedAppActive) {
       final timeStr =
           '$minutesRemaining:${secondsRemaining.toString().padLeft(2, '0')}';
-      content = 'Instagram: $timeStr remaining ⏱️';
+      content = '$appDisplayName: $timeStr remaining ⏱️';
     } else {
-      content = 'Instagram time: $minutesRemaining mins remaining';
+      content = 'Time remaining: $minutesRemaining mins';
     }
 
     AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       CHANNEL_ID,
       CHANNEL_NAME,
       channelDescription: CHANNEL_DESCRIPTION,
-      importance: totalRemainingSeconds <= 60 ? Importance.high : Importance.low,
-      priority: totalRemainingSeconds <= 60 ? Priority.high : Priority.low,
-      ongoing: true,
-      autoCancel: false,
+      importance: Importance.high, // Always high for unskippable
+      priority: Priority.high, // Always high for unskippable
+      ongoing: true, // Makes notification unskippable
+      autoCancel: false, // Prevents auto-cancellation
       playSound: false,
       enableVibration: false,
       onlyAlertOnce: true,
@@ -94,7 +106,7 @@ class NotificationService {
           : const Color.fromARGB(255, 100, 150, 255), // Light blue
       colorized: false, // Disable colorized to ensure readable text
       visibility: NotificationVisibility.public,
-      category: AndroidNotificationCategory.status,
+      category: AndroidNotificationCategory.service, // Changed from status to service for foreground service
       // Make it truly persistent and unskippable
       fullScreenIntent: totalRemainingSeconds <= 30,
       usesChronometer: false,
@@ -103,6 +115,7 @@ class NotificationService {
       maxProgress: 300,
       progress: totalRemainingSeconds > 300 ? 0 : totalRemainingSeconds,
       indeterminate: false,
+      channelShowBadge: false,
     );
 
     await _notifications.show(

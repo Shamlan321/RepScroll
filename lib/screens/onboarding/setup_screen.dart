@@ -11,7 +11,7 @@ class SetupScreen extends StatefulWidget {
 
 class _SetupScreenState extends State<SetupScreen> {
   bool _loading = true;
-  double _dailyLimit = 30.0;
+  double _dailyLimit = 1.0;
   double _exchangeRate = 2.0; // minutes per pushup
 
   @override

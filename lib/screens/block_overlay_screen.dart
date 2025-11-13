@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/time_bank_manager.dart';
-import '../services/instagram_monitor.dart';
+import '../services/app_usage_monitor.dart';
 import '../services/notification_service.dart';
 
 class BlockOverlayScreen extends StatefulWidget {

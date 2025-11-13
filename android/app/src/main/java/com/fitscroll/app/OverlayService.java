@@ -24,19 +24,19 @@ public class OverlayService extends Service {
     private static final String TAG = "OverlayService";
     private static final String CHANNEL_ID = "overlay_channel";
     private static final int NOTIFICATION_ID = 2;
-    private static final String INSTAGRAM_PACKAGE = "com.instagram.android";
     private WindowManager windowManager;
     private View overlayView;
     private Handler handler;
     private Runnable checkForegroundRunnable;
     private boolean isMonitoring = false;
+    private String currentBlockedAppPackage = "com.instagram.android"; // Default to Instagram for backward compatibility
 
     @Override
     public void onCreate() {
         super.onCreate();
         handler = new Handler(Looper.getMainLooper());
     }
-    
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         // Always start as foreground service (required for Android 8.0+)
@@ -45,8 +45,14 @@ public class OverlayService extends Service {
         // Handle different actions
         String action = intent != null ? intent.getAction() : null;
         if ("SHOW_OVERLAY".equals(action)) {
+            // Get package name from intent if provided
+            String packageName = intent != null ? intent.getStringExtra("packageName") : null;
+            if (packageName != null) {
+                currentBlockedAppPackage = packageName;
+            }
             showOverlayIfNotShowing();
-            startMonitoringForegroundApp();
+            // Don't start monitoring - Flutter's Accessibility Service handles foreground detection
+            // The overlay should only be hidden when explicitly requested by Flutter
         } else if ("HIDE_OVERLAY".equals(action)) {
             hideOverlay();
             stopMonitoringForegroundApp();
@@ -86,13 +92,13 @@ public class OverlayService extends Service {
             public void run() {
                 if (!isMonitoring || overlayView == null) return;
                 
-                // Check if Instagram is still in foreground
-                if (!isInstagramInForeground()) {
-                    android.util.Log.d(TAG, "Instagram no longer in foreground, hiding overlay");
-                    hideOverlay();
-                    // Notify Flutter that overlay was hidden
-                    notifyOverlayHidden();
-                } else {
+                    // Check if blocked app is still in foreground
+                    if (!isBlockedAppInForeground()) {
+                        android.util.Log.d(TAG, "Blocked app no longer in foreground, hiding overlay");
+                        hideOverlay();
+                        // Notify Flutter that overlay was hidden
+                        notifyOverlayHidden();
+                    } else {
                     // Continue monitoring
                     handler.postDelayed(this, 1000); // Check every second
                 }
@@ -110,7 +116,7 @@ public class OverlayService extends Service {
         }
     }
     
-    private boolean isInstagramInForeground() {
+    private boolean isBlockedAppInForeground() {
         try {
             // Use UsageStatsManager which we have permission for (PACKAGE_USAGE_STATS)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
@@ -139,13 +145,20 @@ public class OverlayService extends Service {
                             String packageName = mostRecent.getPackageName();
                             android.util.Log.d(TAG, "Foreground app detected: " + packageName);
                             
+                            // Exclude our own app - if our app is foreground, it might be because
+                            // we launched it from the overlay, but the blocked app is still the underlying app
+                            if (packageName.equals(getPackageName())) {
+                                android.util.Log.d(TAG, "Our app detected as foreground, assuming blocked app is still active");
+                                return true; // Assume blocked app is still active if our app is foreground
+                            }
+                            
                             // Exclude launcher/home screen apps
                             if (isLauncherApp(packageName)) {
-                                android.util.Log.d(TAG, "Launcher app detected, Instagram is not in foreground");
+                                android.util.Log.d(TAG, "Launcher app detected, blocked app is not in foreground");
                                 return false;
                             }
                             
-                            return INSTAGRAM_PACKAGE.equals(packageName);
+                            return currentBlockedAppPackage.equals(packageName);
                         }
                     }
                 }
@@ -158,20 +171,24 @@ public class OverlayService extends Service {
                     java.util.List<android.app.ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
                     if (tasks != null && !tasks.isEmpty()) {
                         String topActivity = tasks.get(0).topActivity.getPackageName();
-                        return INSTAGRAM_PACKAGE.equals(topActivity);
+                        // Exclude our own app
+                        if (topActivity.equals(getPackageName())) {
+                            return true; // Assume blocked app is still active
+                        }
+                        return currentBlockedAppPackage.equals(topActivity);
                     }
                 } catch (SecurityException e) {
                     android.util.Log.w(TAG, "Cannot use getRunningTasks, permission not granted");
                 }
             }
             
-            // If we can't determine, assume Instagram is not in foreground
-            // This allows overlay to hide when user navigates away
-            return false;
+            // If we can't determine, assume blocked app is still in foreground
+            // This prevents overlay from hiding when we can't determine the state
+            return true;
         } catch (Exception e) {
             android.util.Log.e(TAG, "Error checking foreground app: " + e.getMessage(), e);
-            // On error, assume Instagram is not in foreground to allow overlay to hide
-            return false;
+            // On error, assume blocked app is still in foreground to keep overlay visible
+            return true;
         }
     }
     
@@ -239,7 +256,7 @@ public class OverlayService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
     }
-    
+
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
@@ -250,7 +267,7 @@ public class OverlayService extends Service {
             channel.setDescription("Notification for overlay blocking service");
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
-                manager.createNotificationChannel(channel);
+            manager.createNotificationChannel(channel);
             }
         }
     }
@@ -267,43 +284,43 @@ public class OverlayService extends Service {
                 overlayView = null;
             }
             
-            windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
             if (windowManager == null) {
                 android.util.Log.e(TAG, "WindowManager is null, cannot show overlay");
                 return;
             }
-            
-            // Create overlay layout
-            overlayView = createOverlayView();
-            
-            // Set window parameters for fullscreen blocking overlay
-            int layoutFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
+        
+        // Create overlay layout
+        overlayView = createOverlayView();
+        
+        // Set window parameters for fullscreen blocking overlay
+        int layoutFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            : WindowManager.LayoutParams.TYPE_PHONE;
 
-            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                layoutFlag,
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            layoutFlag,
                 // FLAG_NOT_FOCUSABLE: Don't take keyboard focus, but allow touch events
                 // Remove FLAG_NOT_TOUCH_MODAL to make overlay modal (block touches behind it)
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
-                WindowManager.LayoutParams.FLAG_FULLSCREEN,
-                PixelFormat.TRANSLUCENT
-            );
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
+            WindowManager.LayoutParams.FLAG_FULLSCREEN,
+            PixelFormat.TRANSLUCENT
+        );
             
             // Set high z-order to ensure overlay appears on top
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
                 params.type = layoutFlag;
             }
-            
-            params.gravity = Gravity.TOP | Gravity.START;
+        
+        params.gravity = Gravity.TOP | Gravity.START;
             params.x = 0;
             params.y = 0;
             
             // Add overlay view
-            windowManager.addView(overlayView, params);
+        windowManager.addView(overlayView, params);
             android.util.Log.d(TAG, "Overlay displayed successfully");
         } catch (Exception e) {
             android.util.Log.e(TAG, "Error showing overlay: " + e.getMessage(), e);
@@ -438,7 +455,7 @@ public class OverlayService extends Service {
                 hideOverlay();
             } catch (Exception e) {
                 android.util.Log.e(TAG, "Error launching app: " + e.getMessage(), e);
-                MainActivity.openExerciseScreen();
+            MainActivity.openExerciseScreen();
             }
         });
         buttonContainer.addView(exerciseButton);
@@ -531,7 +548,7 @@ public class OverlayService extends Service {
         stopMonitoringForegroundApp();
         if (overlayView != null && windowManager != null) {
             try {
-                windowManager.removeView(overlayView);
+            windowManager.removeView(overlayView);
             } catch (Exception e) {
                 // Ignore errors when removing view during destruction
             }
