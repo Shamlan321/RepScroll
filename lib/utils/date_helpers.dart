@@ -41,6 +41,66 @@ class DateHelpers {
     return a.year == b.year && a.month == b.month && a.day == b.day;
   }
 
+  /// Parses a HH:mm string into hour/minute components.
+  /// Returns [defaultHour, defaultMinute] if parsing fails.
+  static List<int> parseHourMinute(String? value,
+      {int defaultHour = 0, int defaultMinute = 0}) {
+    if (value == null || value.isEmpty) {
+      return [defaultHour, defaultMinute];
+    }
+    final parts = value.split(':');
+    if (parts.length != 2) {
+      return [defaultHour, defaultMinute];
+    }
+    final hour = int.tryParse(parts[0]) ?? defaultHour;
+    final minute = int.tryParse(parts[1]) ?? defaultMinute;
+    final safeHour = hour.clamp(0, 23);
+    final safeMinute = minute.clamp(0, 59);
+    return [safeHour, safeMinute];
+  }
+
+  /// Returns the most recent reset DateTime based on [resetHour] and [resetMinute].
+  /// For example, if reset time is 05:00 and now is 04:00, this returns yesterday at 05:00.
+  static DateTime effectiveResetDateTime({
+    required DateTime now,
+    required int resetHour,
+    required int resetMinute,
+  }) {
+    final todayReset =
+        DateTime(now.year, now.month, now.day, resetHour, resetMinute);
+    return now.isBefore(todayReset)
+        ? todayReset.subtract(const Duration(days: 1))
+        : todayReset;
+  }
+
+  /// Returns the YYYY-MM-DD string for the most recent reset moment.
+  static String effectiveResetDateString({
+    required DateTime now,
+    required int resetHour,
+    required int resetMinute,
+  }) {
+    final resetMoment = effectiveResetDateTime(
+      now: now,
+      resetHour: resetHour,
+      resetMinute: resetMinute,
+    );
+    return yyyymmdd(resetMoment);
+  }
+
+  /// Returns the DateTime for the next reset moment after [now].
+  static DateTime nextResetDateTime({
+    required DateTime now,
+    required int resetHour,
+    required int resetMinute,
+  }) {
+    final lastReset = effectiveResetDateTime(
+      now: now,
+      resetHour: resetHour,
+      resetMinute: resetMinute,
+    );
+    return lastReset.add(const Duration(days: 1));
+  }
+
   /// Returns the midnight (00:00:00.000) boundary of the given date (local time).
   static DateTime midnightOf(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 

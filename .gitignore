@@ -1,0 +1,12 @@
+# Flutter
+.dart_tool/
+.build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+pubspec.lock    # optional
+.idea/
+android/.gradle/
+android/app/build/
+linux/flutter/ephemeral/
+build/

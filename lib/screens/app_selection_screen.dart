@@ -1,8 +1,12 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+
+import '../services/app_usage_monitor.dart';
 import '../services/blocked_apps_service.dart';
 import '../services/installed_apps_service.dart';
-import '../services/app_usage_monitor.dart';
 import '../theme/app_theme.dart';
+import '../widgets/gradient_background.dart';
 
 class AppSelectionScreen extends StatefulWidget {
   const AppSelectionScreen({super.key});
@@ -24,55 +28,43 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
   }
 
   Future<void> _loadData() async {
-    setState(() {
-      _loading = true;
-    });
-
+    setState(() => _loading = true);
     try {
-      // Load apps in background to avoid blocking UI
       final installedApps = await InstalledAppsService.getInstalledApps();
       final blockedApps = await BlockedAppsService.getBlockedApps();
 
-      // Create a map of installed apps by package name for quick lookup
       final installedAppsMap = {
-        for (var app in installedApps) app.packageName: app
+        for (final app in installedApps) app.packageName: app,
       };
 
-      // Add any blocked apps that aren't in the installed apps list
-      // (for apps that were uninstalled but still in blocked list)
       final allApps = List<InstalledApp>.from(installedApps);
       for (final packageName in blockedApps) {
         if (!installedAppsMap.containsKey(packageName)) {
-          // Add as uninstalled app (without icon)
-          allApps.add(InstalledApp(
-            packageName: packageName,
-            appName: packageName,
-            icon: null,
-          ));
+          allApps.add(
+            InstalledApp(
+              packageName: packageName,
+              appName: packageName,
+              icon: null,
+            ),
+          );
         }
       }
 
-      if (mounted) {
-        setState(() {
-          _installedApps = allApps;
-          _blockedApps = blockedApps.toSet();
-          _loading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _installedApps = allApps;
+        _blockedApps = blockedApps.toSet();
+        _loading = false;
+      });
     } catch (e) {
+      // ignore: avoid_print
       print('[AppSelectionScreen] Error loading data: $e');
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
-      }
+      if (mounted) setState(() => _loading = false);
     }
   }
 
-
   Future<void> _toggleApp(String packageName) async {
     final wasBlocked = _blockedApps.contains(packageName);
-    
     setState(() {
       if (wasBlocked) {
         _blockedApps.remove(packageName);
@@ -81,24 +73,20 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
       }
     });
 
-    // Save to storage
     await BlockedAppsService.setBlockedApps(_blockedApps.toList());
-    
-    // Update native accessibility service
     await AppUsageMonitor.refreshBlockedApps();
 
-    // Show feedback
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
+          backgroundColor: Colors.black.withOpacity(0.7),
           content: Text(
-            !wasBlocked
-                ? 'App added to blocked list'
-                : 'App removed from blocked list',
+            wasBlocked
+                ? 'App removed from restricted list'
+                : 'App added to restricted list',
             style: AppTheme.bodySmall,
           ),
-          backgroundColor: AppTheme.cardBackground,
-          duration: const Duration(seconds: 1),
+          duration: const Duration(milliseconds: 900),
         ),
       );
     }
@@ -118,192 +106,285 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.primaryBackground,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Header
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTheme.spacing6,
-                vertical: AppTheme.spacing12,
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_back, color: AppTheme.textWhite),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Select Apps to Block',
-                          style: AppTheme.heading3,
-                        ),
-                        if (_blockedApps.isNotEmpty)
-                          Text(
-                            '${_blockedApps.length} app${_blockedApps.length == 1 ? '' : 's'} selected',
-                            style: AppTheme.labelSmall.copyWith(
-                              color: AppTheme.primaryAccent,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // Search bar
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacing6),
-              child: TextField(
-                style: AppTheme.bodySmall.copyWith(color: AppTheme.textWhite),
-                decoration: InputDecoration(
-                  hintText: 'Search apps...',
-                  hintStyle: AppTheme.labelSmall,
-                  prefixIcon: const Icon(Icons.search, color: AppTheme.textGray400),
-                  filled: true,
-                  fillColor: AppTheme.cardBackground,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                    borderSide: BorderSide.none,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppTheme.spacing4,
-                    vertical: AppTheme.spacing3,
-                  ),
-                ),
-                onChanged: (value) {
-                  setState(() {
-                    _searchQuery = value;
-                  });
-                },
-              ),
-            ),
-            const SizedBox(height: AppTheme.spacing4),
-            // Info banner
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacing6),
-              child: Container(
-                padding: const EdgeInsets.all(AppTheme.spacing4),
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryAccent.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                  border: Border.all(
-                    color: AppTheme.primaryAccent.withOpacity(0.3),
-                    width: 1,
-                  ),
-                ),
+      backgroundColor: Colors.black,
+      body: GradientBackground(
+        overlay: _AnimatedAppsBackdrop(),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.info_outline,
-                      color: AppTheme.primaryAccent,
-                      size: 20,
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white),
                     ),
-                    const SizedBox(width: AppTheme.spacing3),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: Text(
-                        'Selected apps share the same time limit. Time used in one app reduces time available for all.',
-                        style: AppTheme.labelSmall.copyWith(
-                          color: AppTheme.primaryAccent,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Select apps to block',
+                            style: AppTheme.heading3.copyWith(fontWeight: FontWeight.w900),
+                          ),
+                          if (_blockedApps.isNotEmpty)
+                            Text(
+                              '${_blockedApps.length} selected',
+                              style: AppTheme.labelSmall.copyWith(
+                                color: AppTheme.primaryAccent,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-            const SizedBox(height: AppTheme.spacing4),
-            // Apps list
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _filteredApps.isEmpty
-                      ? Center(
-                          child: Text(
-                            _searchQuery.isEmpty
-                                ? 'No apps found'
-                                : 'No apps match your search',
-                            style: AppTheme.bodyMedium.copyWith(
-                              color: AppTheme.textGray400,
-                            ),
-                          ),
-                        )
-                      : ListView.builder(
-                          itemCount: _filteredApps.length,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppTheme.spacing6,
-                          ),
-                          itemBuilder: (context, index) {
-                            final app = _filteredApps[index];
-                            final isBlocked = _blockedApps.contains(app.packageName);
-
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: AppTheme.spacing3),
-                              decoration: AppTheme.cardDecoration,
-                              child: ListTile(
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: AppTheme.spacing4,
-                                  vertical: AppTheme.spacing2,
-                                ),
-                                leading: Container(
-                                  width: 48,
-                                  height: 48,
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.secondaryBackground,
-                                    borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                                  ),
-                                  child: app.icon != null
-                                      ? ClipRRect(
-                                          borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                                          child: Image(
-                                            image: app.icon!,
-                                            width: 48,
-                                            height: 48,
-                                            fit: BoxFit.cover,
-                                            errorBuilder: (context, error, stackTrace) {
-                                              return Icon(
-                                                Icons.android,
-                                                color: AppTheme.textGray400,
-                                                size: 24,
-                                              );
-                                            },
-                                          ),
-                                        )
-                                      : Icon(
-                                          Icons.android,
-                                          color: AppTheme.textGray400,
-                                          size: 24,
-                                        ),
-                                ),
-                                title: Text(
-                                  app.appName,
-                                  style: AppTheme.bodySmall.copyWith(
-                                    color: AppTheme.textWhite,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  app.packageName,
-                                  style: AppTheme.labelSmall,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                trailing: Switch(
-                                  value: isBlocked,
-                                  onChanged: (_) => _toggleApp(app.packageName),
-                                  activeColor: AppTheme.primaryAccent,
-                                ),
-                              ),
-                            );
-                          },
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: Colors.white.withOpacity(0.1)),
+                  ),
+                  child: TextField(
+                    onChanged: (value) => setState(() => _searchQuery = value),
+                    style: AppTheme.bodySmall.copyWith(color: Colors.white),
+                    decoration: InputDecoration(
+                      hintText: 'Search apps...',
+                      hintStyle: AppTheme.bodySmall.copyWith(
+                        color: AppTheme.textGray500,
+                      ),
+                      prefixIcon: const Icon(Icons.search, color: Colors.white70),
+                      border: InputBorder.none,
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.05),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: Colors.white.withOpacity(0.1)),
+                  ),
+                  child: Text(
+                    'Selected apps share the same time bank. Time used in one reduces time available for all.',
+                    style: AppTheme.labelSmall.copyWith(
+                      color: AppTheme.textGray500,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: _loading
+                    ? const Center(
+                        child: CircularProgressIndicator(
+                          valueColor: AlwaysStoppedAnimation(AppTheme.primaryAccent),
                         ),
+                      )
+                    : _buildAppList(),
+              ),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(context),
+                    style: AppTheme.primaryButtonStyleLarge.copyWith(
+                      backgroundColor: const MaterialStatePropertyAll(AppTheme.primaryAccent),
+                      foregroundColor: const MaterialStatePropertyAll(AppTheme.textBlack),
+                    ),
+                    child: const Text('Save Selection'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAppList() {
+    final apps = _filteredApps;
+    if (apps.isEmpty) {
+      return Center(
+        child: Text(
+          _searchQuery.isEmpty ? 'No apps found on this device' : 'No apps match your search',
+          style: AppTheme.bodyMedium.copyWith(color: AppTheme.textGray500),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      itemCount: apps.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final app = apps[index];
+        final isBlocked = _blockedApps.contains(app.packageName);
+        return InkWell(
+          onTap: () => _toggleApp(app.packageName),
+          borderRadius: BorderRadius.circular(24),
+          child: Ink(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              gradient: LinearGradient(
+                colors: isBlocked
+                    ? [
+                        const Color(0xFF6A4CFF).withOpacity(0.65),
+                        const Color(0xFF7C3AED).withOpacity(0.45),
+                      ]
+                    : [
+                        Colors.white.withOpacity(0.04),
+                        Colors.white.withOpacity(0.02),
+                      ],
+              ),
+              border: Border.all(
+                color: isBlocked
+                    ? Colors.transparent
+                    : Colors.white.withOpacity(0.08),
+              ),
+            ),
+            child: Row(
+              children: [
+                _AppIcon(app: app),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.appName,
+                        style: AppTheme.bodySmall.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        app.packageName,
+                        style: AppTheme.labelSmall.copyWith(
+                          color: AppTheme.textGray500,
+                          fontSize: 12,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                Switch.adaptive(
+                  value: isBlocked,
+                  onChanged: (_) => _toggleApp(app.packageName),
+                  activeColor: AppTheme.primaryAccent,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AppIcon extends StatelessWidget {
+  final InstalledApp app;
+
+  const _AppIcon({required this.app});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: Colors.white.withOpacity(0.1),
+      ),
+      child: app.icon != null
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Image(
+                image: app.icon!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) =>
+                    const Icon(Icons.apps, color: Colors.white),
+              ),
+            )
+          : const Icon(Icons.apps, color: Colors.white),
+    );
+  }
+}
+
+class _AnimatedAppsBackdrop extends StatefulWidget {
+  @override
+  State<_AnimatedAppsBackdrop> createState() => _AnimatedAppsBackdropState();
+}
+
+class _AnimatedAppsBackdropState extends State<_AnimatedAppsBackdrop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 20),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return Stack(
+          children: [
+            Positioned(
+              top: -140 + 70 * _controller.value,
+              left: -110,
+              child: _blurBlob(const Color(0xFF7C3AED), 300),
+            ),
+            Positioned(
+              bottom: -160 + 70 * (1 - _controller.value),
+              right: -130,
+              child: _blurBlob(const Color(0xFF00B4D8), 280),
             ),
           ],
-        ),
+        );
+      },
+    );
+  }
+
+  Widget _blurBlob(Color color, double size) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.22),
+        shape: BoxShape.circle,
+      ),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 120, sigmaY: 120),
+        child: const SizedBox.expand(),
       ),
     );
   }

@@ -1,12 +1,14 @@
 // TimeBankManager - manages time balance and daily reset
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/date_helpers.dart';
 import 'stats_service.dart';
 
 class TimeBankManager {
   static const String _keyBalanceSeconds = 'time_balance_seconds';
   static const String _keyDailyLimit = 'daily_limit_minutes';
   static const String _keyLastResetDate = 'last_reset_date';
+  static const String _keyDailyResetTime = 'daily_reset_time';
   static const String _keyPushupMinutesPerRep = 'pushup_minutes_per_rep';
 
   static final StreamController<int> _balanceController =
@@ -46,11 +48,13 @@ class TimeBankManager {
   static Future<void> addPushups(int pushupCount) async {
     final conversionRate = await getPushupMinutesPerRep();
     final minutesToAdd = pushupCount * conversionRate;
-    await addMinutes(minutesToAdd.round());
-    
+    final minutesInt = minutesToAdd.round();
+    await addMinutes(minutesInt);
+
     // Track stats
     await StatsService.addPushups(pushupCount);
-    await StatsService.addTimeEarned(minutesToAdd.round());
+    await StatsService.addTimeEarned(minutesInt);
+    await StatsService.recordPushupSession(pushupCount, minutesInt);
   }
 
   // Deduct one second (called every second during Instagram usage)
@@ -103,12 +107,17 @@ class TimeBankManager {
   }
 
   // Reset to daily limit (called at midnight or on first launch of day)
-  static Future<void> resetToDailyLimit() async {
+  static Future<void> resetToDailyLimit({DateTime? resetDateTime}) async {
     final prefs = await SharedPreferences.getInstance();
     final dailyLimit = await getDailyLimitMinutes();
-    await prefs.setInt(_keyBalanceSeconds, dailyLimit * 60);
-    await prefs.setString(_keyLastResetDate, _getTodayDateString());
-    _balanceController.add(dailyLimit * 60);
+    final seconds = dailyLimit * 60;
+    await prefs.setInt(_keyBalanceSeconds, seconds);
+    final resetMoment = resetDateTime ?? DateHelpers.nowLocal();
+    await prefs.setString(
+      _keyLastResetDate,
+      DateHelpers.yyyymmdd(resetMoment),
+    );
+    _balanceController.add(seconds);
     // ignore: avoid_print
     print('[TimeBank] Reset to daily limit: $dailyLimit minutes');
   }
@@ -116,19 +125,52 @@ class TimeBankManager {
   // Check if daily reset is needed
   static Future<void> _checkDailyReset() async {
     final prefs = await SharedPreferences.getInstance();
+    final resetTimeString = prefs.getString(_keyDailyResetTime) ?? '00:00';
+    final hm = DateHelpers.parseHourMinute(resetTimeString);
+    final now = DateHelpers.nowLocal();
+    final latestResetMoment = DateHelpers.effectiveResetDateTime(
+      now: now,
+      resetHour: hm[0],
+      resetMinute: hm[1],
+    );
+    final effectiveDate = DateHelpers.yyyymmdd(latestResetMoment);
     final lastReset = prefs.getString(_keyLastResetDate);
-    final today = _getTodayDateString();
-    if (lastReset == null || lastReset != today) {
-      await resetToDailyLimit();
+
+    if (lastReset == null || lastReset != effectiveDate) {
+      await resetToDailyLimit(resetDateTime: latestResetMoment);
     }
   }
 
-  // Helper to get today's date as string (YYYY-MM-DD)
-  static String _getTodayDateString() {
-    final now = DateTime.now();
-    final mm = now.month.toString().padLeft(2, '0');
-    final dd = now.day.toString().padLeft(2, '0');
-    return '${now.year}-$mm-$dd';
+  /// Public helper to force a reset check (used when settings change).
+  static Future<void> ensureDailyReset() async {
+    await _checkDailyReset();
+  }
+
+  /// Returns the stored daily reset time as HH:mm (defaults to 00:00).
+  static Future<String> getDailyResetTimeString() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyDailyResetTime) ?? '00:00';
+  }
+
+  /// Stores the daily reset time (HH:mm).
+  static Future<void> setDailyResetTimeString(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyDailyResetTime, value);
+    await ensureDailyReset();
+  }
+
+  /// Returns the duration until the next reset moment.
+  static Future<Duration> timeUntilNextReset() async {
+    final prefs = await SharedPreferences.getInstance();
+    final resetTimeString = prefs.getString(_keyDailyResetTime) ?? '00:00';
+    final hm = DateHelpers.parseHourMinute(resetTimeString);
+    final now = DateHelpers.nowLocal();
+    final nextReset = DateHelpers.nextResetDateTime(
+      now: now,
+      resetHour: hm[0],
+      resetMinute: hm[1],
+    );
+    return nextReset.difference(now);
   }
 
   // Dispose stream controller

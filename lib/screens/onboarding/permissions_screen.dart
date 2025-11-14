@@ -1,6 +1,10 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+
 import '../../services/permission_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/gradient_background.dart';
 
 class PermissionsScreen extends StatefulWidget {
   const PermissionsScreen({super.key});
@@ -23,10 +27,9 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
   }
 
   Future<void> _refreshStatuses() async {
-    setState(() {
-      _loading = true;
-    });
+    setState(() => _loading = true);
     final summary = await PermissionService.statusSummary();
+    if (!mounted) return;
     setState(() {
       _cameraGranted = summary['camera'] ?? false;
       _notificationGranted = summary['notification'] ?? false;
@@ -52,8 +55,10 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
   }
 
   void _continue() {
-    final allGranted =
-        _cameraGranted && _notificationGranted && _overlayGranted && _accessibilityGranted;
+    final allGranted = _cameraGranted &&
+        _notificationGranted &&
+        _overlayGranted &&
+        _accessibilityGranted;
 
     if (!allGranted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -65,133 +70,159 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
       return;
     }
 
-    // Proceed to setup
     Navigator.of(context).pushReplacementNamed('/onboarding/setup');
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.primaryBackground,
-      body: SafeArea(
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppTheme.spacing6,
-                  vertical: AppTheme.spacing16,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Header
-                    Text(
-                      'We Need a Few\nPermissions',
-                      style: AppTheme.heading3,
-                    ),
-                    const SizedBox(height: AppTheme.spacing8),
-                    // Permissions List
-                    Expanded(
-                      child: ListView(
-                        children: [
-                          _PermissionCard(
-                            icon: Icons.camera_alt,
-                            title: 'Camera Access',
-                            description: 'To count pushups',
-                            granted: _cameraGranted,
-                            onAction: _cameraGranted ? null : _requestCoreRuntime,
+      backgroundColor: Colors.black,
+      body: GradientBackground(
+        overlay: const _AnimatedPermissionsBackdrop(),
+        child: SafeArea(
+          child: _loading
+              ? const Center(
+                  child: CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation(AppTheme.primaryAccent),
+                  ),
+                )
+              : Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                  child: Column(
+                    children: [
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: _continue,
+                          child: Text(
+                            'Skip for now',
+                            style: AppTheme.bodySmall.copyWith(
+                              color: AppTheme.textGray500,
+                            ),
                           ),
-                          const SizedBox(height: AppTheme.spacing4),
-                          _PermissionCard(
-                            icon: Icons.layers,
-                            title: 'Display Over Apps',
-                            description: 'To block Instagram',
-                            granted: _overlayGranted,
-                            onAction: _overlayGranted ? null : _requestOverlayPermission,
-                          ),
-                          const SizedBox(height: AppTheme.spacing4),
-                          _PermissionCard(
-                            icon: Icons.accessibility_new,
-                            title: 'Accessibility Service',
-                            description: 'Detect when Instagram opens',
-                            granted: _accessibilityGranted,
-                            onAction: _accessibilityGranted ? null : _requestAccessibilityPermission,
-                          ),
-                          const SizedBox(height: AppTheme.spacing4),
-                          _PermissionCard(
-                            icon: Icons.notifications,
-                            title: 'Notifications',
-                            description: 'Show time remaining',
-                            granted: _notificationGranted,
-                            onAction: _notificationGranted ? null : _requestCoreRuntime,
-                          ),
-                          const SizedBox(height: AppTheme.spacing4),
-                          _PermissionCard(
-                            icon: Icons.battery_charging_full,
-                            title: 'Background Running',
-                            description: 'Keep monitoring',
-                            granted: true, // This is typically granted by default
-                            onAction: null,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppTheme.spacing8),
-                    // Continue Button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 56,
-                      child: ElevatedButton(
-                        onPressed: _continue,
-                        style: AppTheme.primaryButtonStyleLarge,
-                        child: Text(
-                          'Continue',
-                          style: AppTheme.labelLarge,
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 24),
+                      _ProgressDots(currentStep: 2, totalSteps: 3),
+                      const SizedBox(height: 32),
+                      Text(
+                        'Grant a few permissions',
+                        style: AppTheme.heading2.copyWith(fontSize: 30),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'RepScroll needs a handful of permissions to detect usage and count your pushups automatically.',
+                        style: AppTheme.bodySmall.copyWith(
+                          color: AppTheme.textGray500,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 24),
+                      Expanded(
+                        child: ListView(
+                          children: [
+                            _PermissionCard(
+                              title: 'Camera Access',
+                              description: 'So we can count your pushups with AI.',
+                              granted: _cameraGranted,
+                              onAction: _cameraGranted ? null : _requestCoreRuntime,
+                              gradient: const [Color(0xFF6A4CFF), Color(0xFF8B5DFF)],
+                              icon: Icons.fitness_center,
+                            ),
+                            const SizedBox(height: 16),
+                            _PermissionCard(
+                              title: 'Display over apps',
+                              description: 'Show the blocking overlay when time runs out.',
+                              granted: _overlayGranted,
+                              onAction: _overlayGranted ? null : _requestOverlayPermission,
+                              gradient: const [Color(0xFF00B4D8), Color(0xFF0096C7)],
+                              icon: Icons.layers,
+                            ),
+                            const SizedBox(height: 16),
+                            _PermissionCard(
+                              title: 'Accessibility service',
+                              description: 'Detect when a restricted app is opened.',
+                              granted: _accessibilityGranted,
+                              onAction: _accessibilityGranted ? null : _requestAccessibilityPermission,
+                              gradient: const [Color(0xFFFF8A65), Color(0xFFFF7043)],
+                              icon: Icons.visibility_outlined,
+                            ),
+                            const SizedBox(height: 16),
+                            _PermissionCard(
+                              title: 'Notifications',
+                              description: 'Keep countdowns and reminders updated.',
+                              granted: _notificationGranted,
+                              onAction: _notificationGranted ? null : _requestCoreRuntime,
+                              gradient: const [Color(0xFF34D399), Color(0xFF10B981)],
+                              icon: Icons.notifications_active_outlined,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: _continue,
+                          style: AppTheme.primaryButtonStyleLarge.copyWith(
+                            backgroundColor: const MaterialStatePropertyAll(Color(0xFF6A4CFF)),
+                            foregroundColor: const MaterialStatePropertyAll(Colors.white),
+                          ),
+                          child: const Text('Continue'),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+        ),
       ),
     );
   }
 }
 
 class _PermissionCard extends StatelessWidget {
-  final IconData icon;
   final String title;
   final String description;
   final bool granted;
   final VoidCallback? onAction;
+  final List<Color> gradient;
+  final IconData icon;
 
   const _PermissionCard({
-    required this.icon,
     required this.title,
     required this.description,
     required this.granted,
-    this.onAction,
+    required this.onAction,
+    required this.gradient,
+    required this.icon,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: AppTheme.cardDecoration,
-      padding: const EdgeInsets.all(20), // spacing5 equivalent
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppTheme.radius3xl),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradient.map((c) => c.withOpacity(0.8)).toList(),
+        ),
+        border: Border.all(color: Colors.white.withOpacity(0.1)),
+      ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Icon Container
           Container(
-            padding: const EdgeInsets.all(AppTheme.spacing3),
-            decoration: AppTheme.iconContainerDecoration,
-            child: Icon(
-              icon,
-              size: 24,
-              color: AppTheme.primaryAccent,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(16),
             ),
+            child: Icon(icon, color: Colors.white),
           ),
-          const SizedBox(width: AppTheme.spacing4),
-          // Text Content
+          const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,35 +230,132 @@ class _PermissionCard extends StatelessWidget {
                 Text(
                   title,
                   style: AppTheme.bodySmall.copyWith(
-                    color: AppTheme.textWhite,
-                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
                 Text(
                   description,
                   style: AppTheme.labelSmall.copyWith(
-                    color: AppTheme.textGray400,
-                    fontWeight: FontWeight.w500,
+                    color: Colors.white70,
                   ),
                 ),
+                if (!granted)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: OutlinedButton(
+                      onPressed: onAction,
+                      style: AppTheme.outlineButtonStyle.copyWith(
+                        foregroundColor: const MaterialStatePropertyAll(Colors.white),
+                        side: const MaterialStatePropertyAll(
+                          BorderSide(color: Colors.white54),
+                        ),
+                      ),
+                      child: const Text('Grant permission'),
+                    ),
+                  ),
               ],
             ),
           ),
-          // Check Mark
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: AppTheme.successGreen,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.check,
-              size: 16,
-              color: AppTheme.textBlack,
-            ),
+          const SizedBox(width: 12),
+          Icon(
+            granted ? Icons.check_circle : Icons.radio_button_unchecked,
+            color: granted ? Colors.white : Colors.white54,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ProgressDots extends StatelessWidget {
+  final int currentStep;
+  final int totalSteps;
+
+  const _ProgressDots({required this.currentStep, required this.totalSteps});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(totalSteps, (index) {
+        final active = index + 1 == currentStep;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          margin: const EdgeInsets.symmetric(horizontal: 6),
+          width: active ? 24 : 8,
+          height: 8,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: active ? AppTheme.primaryAccent : Colors.white.withOpacity(0.2),
+          ),
+        );
+      }),
+    );
+  }
+}
+
+class _AnimatedPermissionsBackdrop extends StatefulWidget {
+  const _AnimatedPermissionsBackdrop();
+
+  @override
+  State<_AnimatedPermissionsBackdrop> createState() => _AnimatedPermissionsBackdropState();
+}
+
+class _AnimatedPermissionsBackdropState extends State<_AnimatedPermissionsBackdrop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 24),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return Stack(
+          children: [
+            Positioned(
+              top: -180 + 90 * _controller.value,
+              left: -150,
+              child: _blurBlob(const Color(0xFF6A4CFF), 340),
+            ),
+            Positioned(
+              bottom: -200 + 100 * (1 - _controller.value),
+              right: -150,
+              child: _blurBlob(const Color(0xFF00B4D8), 320),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _blurBlob(Color color, double size) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: color.withOpacity(0.22),
+      ),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 120, sigmaY: 120),
+        child: const SizedBox.expand(),
       ),
     );
   }

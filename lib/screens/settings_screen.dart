@@ -1,11 +1,15 @@
+
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import '../providers/settings_provider.dart';
-import '../services/time_bank_manager.dart';
-import '../services/stats_service.dart';
-import '../services/permission_service.dart';
 import '../services/blocked_apps_service.dart';
+import '../services/permission_service.dart';
+import '../services/stats_service.dart';
+import '../services/time_bank_manager.dart';
 import '../theme/app_theme.dart';
+
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -15,87 +19,167 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  double _dailyLimit = 1.0;
-  double _exchangeRate = 2.0;
+  bool _loading = true;
+  double _dailyLimit = 60;
+  double _exchangeRate = 3.0;
+  int _blockedAppsCount = 0;
   int _timeRemaining = 0;
   int _pushupsToday = 0;
-  int _timeEarned = 0;
-  int _timeUsed = 0;
+  int _timeEarnedToday = 0;
+  int _timeUsedToday = 0;
   Map<String, bool> _permissions = {};
-  bool _loading = true;
-  int _blockedAppsCount = 0;
+  TimeOfDay _resetTime = const TimeOfDay(hour: 0, minute: 0);
+  bool _pushNotificationsEnabled = true;
+  bool _dailyRemindersEnabled = true;
+  bool _streakAlertsEnabled = true;
+  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
+    debugPrint('[Settings] initState called');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      debugPrint('[Settings] First frame rendered');
     _loadSettings();
-  }
-
-  Future<void> _loadSettings() async {
-    final dailyLimit = await TimeBankManager.getDailyLimitMinutes();
-    final exchangeRate = await TimeBankManager.getPushupMinutesPerRep();
-    final balanceSeconds = await TimeBankManager.getBalanceSeconds();
-    final pushups = await StatsService.getTodayPushups();
-    final earned = await StatsService.getTodayTimeEarned();
-    final used = await StatsService.getTodayTimeUsed();
-    final permSummary = await PermissionService.statusSummary();
-    final blockedApps = await BlockedAppsService.getBlockedApps();
-
-    setState(() {
-      _dailyLimit = dailyLimit.toDouble();
-      _exchangeRate = exchangeRate;
-      _timeRemaining = balanceSeconds ~/ 60;
-      _pushupsToday = pushups;
-      _timeEarned = earned;
-      _timeUsed = used;
-      _permissions = permSummary;
-      _blockedAppsCount = blockedApps.length;
-      _loading = false;
     });
   }
 
-  Future<void> _saveDailyLimit() async {
+  Future<void> _loadSettings() async {
+    debugPrint('[Settings] Loading settings...');
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _errorMessage = null;
+    });
+    try {
+      await StatsService.ensureDailyStatsUpToDate();
+      
+      final settings =
+          Provider.of<SettingsProvider>(context, listen: false);
+      await settings.load();
+
+      final results = await Future.wait([
+        TimeBankManager.getDailyLimitMinutes(),
+        TimeBankManager.getBalanceSeconds(),
+        StatsService.getTodayPushups(),
+        StatsService.getTodayTimeEarned(),
+        StatsService.getTodayTimeUsed(),
+        PermissionService.statusSummary(),
+        BlockedAppsService.getBlockedApps(),
+      ]);
+
+      if (!mounted) {
+        debugPrint('[Settings] Widget unmounted before setState');
+        return;
+      }
+      
+      debugPrint('[Settings] About to call setState with loaded data');
+      if (!mounted) {
+        debugPrint('[Settings] Widget unmounted, skipping setState');
+        return;
+      }
+      setState(() {
+        _dailyLimit = (results[0] as int).toDouble();
+        _exchangeRate = settings.pushupMinutesPerRep;
+        _timeRemaining = ((results[1] as int) / 60).floor();
+        _pushupsToday = results[2] as int;
+        _timeEarnedToday = results[3] as int;
+        _timeUsedToday = results[4] as int;
+        _permissions = results[5] as Map<String, bool>;
+        final blockedApps = results[6] as List<String>;
+        _blockedAppsCount = blockedApps.length;
+        _resetTime = settings.dailyResetTime;
+        _pushNotificationsEnabled = settings.pushNotificationsEnabled;
+        _dailyRemindersEnabled = settings.dailyRemindersEnabled;
+        _streakAlertsEnabled = settings.streakAlertsEnabled;
+        _loading = false;
+      });
+      debugPrint('[Settings] Settings loaded successfully, _loading: false');
+      // Ensure frame is scheduled
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        debugPrint('[Settings] Post-frame callback after setState');
+      });
+    } catch (e, stackTrace) {
+      debugPrint('[Settings] Error while loading settings: $e');
+      debugPrintStack(stackTrace: stackTrace);
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errorMessage = 'Failed to load settings. Pull to retry.';
+      });
+    }
+  }
+
+  Future<void> _onRatioSelected(double minutes) async {
     final provider = Provider.of<SettingsProvider>(context, listen: false);
-    // Save the daily limit and reset balance to the new limit
-    await provider.setDailyLimitMinutes(_dailyLimit.round(), resetBalance: true);
-    // Reload settings to reflect the change
+    await provider.setPushupMinutesPerRep(minutes);
     await _loadSettings();
   }
 
+  Future<void> _onDailyLimitChanged(double value) async {
+    setState(() => _dailyLimit = value);
+    final provider = Provider.of<SettingsProvider>(context, listen: false);
+    await provider.setDailyLimitMinutes(value.round(), resetBalance: true);
+    await _loadSettings();
+  }
 
-  Future<void> _resetStats() async {
-    // Show confirmation dialog
+  Future<void> _onResetTimeTap() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _resetTime,
+      helpText: 'Choose daily reset time',
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.dark(
+              primary: AppTheme.primaryAccent,
+              surface: AppTheme.secondaryBackground,
+              onSurface: Colors.white,
+            ),
+            dialogBackgroundColor: AppTheme.primaryBackground,
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null) {
+      final provider =
+          Provider.of<SettingsProvider>(context, listen: false);
+      await provider.setDailyResetTime(picked);
+      await _loadSettings();
+    }
+  }
+
+  Future<void> _resetTodayStats() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppTheme.cardBackground,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.secondaryBackground,
         title: Text(
-          'Reset Stats',
+          'Reset Today\'s Stats?',
           style: AppTheme.heading4,
         ),
         content: Text(
-          'Are you sure you want to reset today\'s statistics?',
+          'This will clear today\'s pushups, time earned, and time used.',
           style: AppTheme.bodySmall,
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              'Cancel',
-              style: AppTheme.bodySmall.copyWith(color: AppTheme.textGray400),
-            ),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(ctx, true),
             child: Text(
               'Reset',
-              style: AppTheme.bodySmall.copyWith(color: AppTheme.dangerRed),
+              style: AppTheme.bodySmall
+                  .copyWith(color: AppTheme.dangerRed),
             ),
           ),
         ],
       ),
     );
-    
     if (confirmed == true) {
       await StatsService.resetTodayStats();
       await _loadSettings();
@@ -106,7 +190,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'Stats reset successfully',
               style: AppTheme.bodySmall,
             ),
-            backgroundColor: AppTheme.cardBackground,
+            backgroundColor: AppTheme.secondaryBackground,
           ),
         );
       }
@@ -118,385 +202,344 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await _loadSettings();
   }
 
+
+
   @override
   Widget build(BuildContext context) {
+    debugPrint('[Settings] build() called - loading: $_loading, error: $_errorMessage');
+
+    Widget content;
     if (_loading) {
-      return Scaffold(
-        backgroundColor: AppTheme.primaryBackground,
-        body: const Center(child: CircularProgressIndicator()),
+      debugPrint('[Settings] Showing loading indicator');
+      content = const Center(
+        child: CircularProgressIndicator(),
+      );
+    } else if (_errorMessage != null) {
+      debugPrint('[Settings] Showing error state: $_errorMessage');
+      content = _ErrorState(
+        message: _errorMessage!,
+        onRetry: _loadSettings,
+      );
+    } else {
+      debugPrint('[Settings] Building content widgets');
+      content = RefreshIndicator(
+        onRefresh: _loadSettings,
+        child: ListView(
+          padding: const EdgeInsets.all(8.0),
+          children: [
+            _buildHeader(context),
+            _buildPushupRatioSection(),
+            _buildDailyLimitSection(),
+            _buildNotificationsSection(),
+            _buildBlockedAppsSection(context),
+            _buildStatsSummarySection(),
+            _buildPermissionsSection(),
+            _buildAboutSection(),
+          ],
+        ),
       );
     }
 
     return Scaffold(
-      backgroundColor: AppTheme.primaryBackground,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTheme.spacing6,
-            vertical: AppTheme.spacing12,
-          ),
+      appBar: AppBar(
+        title: const Text('Settings'),
+      ),
+      body: content,
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) {
+    return const SizedBox.shrink();
+  }
+
+  Widget _buildPushupRatioSection() {
+    return Card(
+      child: ListTile(
+        title: const Text('Pushup to Time Ratio'),
+        subtitle: Text('1 pushup = ${_exchangeRate.toStringAsFixed(1)} min'),
+        trailing: DropdownButton<double>(
+          value: _exchangeRate,
+          items: [1.0, 2.0, 3.0, 4.0, 5.0].map((double value) {
+            return DropdownMenuItem<double>(
+              value: value,
+              child: Text(value.toStringAsFixed(1)),
+            );
+          }).toList(),
+          onChanged: (double? newValue) {
+            if (newValue != null) {
+              _onRatioSelected(newValue);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDailyLimitSection() {
+    return Card(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-              // Header
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_back, color: AppTheme.textWhite),
-                  ),
-                  Text(
-                    'Settings',
-                    style: AppTheme.heading3,
-                  ),
-                ],
+          ListTile(
+            title: const Text('Daily Time Limit'),
+            subtitle: Text('${_dailyLimit.round()} minutes'),
+          ),
+          Slider(
+            value: _dailyLimit.clamp(15, 240),
+            min: 15,
+            max: 240,
+            divisions: 15,
+            label: '${_dailyLimit.round()} min',
+            onChanged: (value) => setState(() => _dailyLimit = value),
+            onChangeEnd: _onDailyLimitChanged,
+          ),
+          ListTile(
+            title: const Text('Daily Reset Time'),
+            subtitle: Text('Controls when your balance refills each day.'),
+            trailing: OutlinedButton(
+              onPressed: _onResetTimeTap,
+              child: Text(_resetTime.format(context)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNotificationsSection() {
+    final provider = Provider.of<SettingsProvider>(context, listen: false);
+    return Card(
+      child: Column(
+        children: [
+          ListTile(
+            title: const Text('Motivation & Alerts'),
+          ),
+          _SwitchTile(
+            title: 'Push notifications',
+            subtitle: 'Stay updated on progress and reminders.',
+            value: _pushNotificationsEnabled,
+            onChanged: (value) async {
+              await provider.setPushNotificationsEnabled(value);
+              setState(() => _pushNotificationsEnabled = value);
+            },
+          ),
+          _SwitchTile(
+            title: 'Daily reminders',
+            subtitle: 'Get a nudge to earn your scroll time.',
+            value: _dailyRemindersEnabled,
+            onChanged: (value) async {
+              await provider.setDailyRemindersEnabled(value);
+              setState(() => _dailyRemindersEnabled = value);
+            },
+          ),
+          _SwitchTile(
+            title: 'Streak alerts',
+            subtitle: 'Protect your streak with gentle reminders.',
+            value: _streakAlertsEnabled,
+            onChanged: (value) async {
+              await provider.setStreakAlertsEnabled(value);
+              setState(() => _streakAlertsEnabled = value);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBlockedAppsSection(BuildContext context) {
+    return Card(
+      child: ListTile(
+        title: const Text('Blocked Apps'),
+        subtitle: Text('$_blockedAppsCount selected'),
+        trailing: ElevatedButton(
+          onPressed: () async {
+            await Navigator.of(context).pushNamed('/app-selection');
+            await _loadSettings();
+          },
+          child: const Text('Manage'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatsSummarySection() {
+    return Card(
+      child: Column(
+        children: [
+          ListTile(
+            title: const Text('Today\'s Summary'),
+            trailing: TextButton(
+              onPressed: _resetTodayStats,
+              child: const Text('Reset', style: TextStyle(color: Colors.red)),
+            ),
+          ),
+          _DataRow(label: 'Time remaining', value: '${_timeRemaining} min'),
+          _DataRow(label: 'Pushups today', value: '$_pushupsToday'),
+          _DataRow(label: 'Time earned today', value: '${_timeEarnedToday} min'),
+          _DataRow(label: 'Time used today', value: '${_timeUsedToday} min'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPermissionsSection() {
+    final items = [
+      _PermissionStatus(
+        label: 'Camera access',
+        granted: _permissions['camera'] ?? false,
+      ),
+      _PermissionStatus(
+        label: 'Display over other apps',
+        granted: _permissions['overlay'] ?? false,
+      ),
+      _PermissionStatus(
+        label: 'Usage access',
+        granted: _permissions['usage_access'] ?? false,
+      ),
+      _PermissionStatus(
+        label: 'Notifications',
+        granted: _permissions['notification'] ?? false,
+      ),
+      _PermissionStatus(
+        label: 'Accessibility service',
+        granted: _permissions['accessibility'] ?? false,
+      ),
+    ];
+
+    return Card(
+      child: Column(
+        children: [
+          ListTile(
+            title: const Text('Permissions'),
+            trailing: TextButton(
+              onPressed: _recheckPermissions,
+              child: const Text('Recheck'),
+            ),
+          ),
+          ...items.map((item) => ListTile(
+                leading: Icon(
+                  item.granted ? Icons.check_circle : Icons.cancel,
+                  color: item.granted ? Colors.green : Colors.red,
+                ),
+                title: Text(item.label),
+              )),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAboutSection() {
+    return Card(
+      child: Column(
+        children: [
+          const ListTile(
+            title: Text('RepScroll · v1.0.0'),
+            subtitle: Text('Stay focused, earn your scroll.'),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              TextButton(
+                onPressed: () {},
+                child: const Text('Help & Support'),
               ),
-              const SizedBox(height: AppTheme.spacing8),
-              // Scrollable content
-              Expanded(
-                child: ListView(
-                  children: [
-                    // Blocked Apps Section
-                    _SectionHeader('Blocked Apps'),
-                    const SizedBox(height: AppTheme.spacing4),
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: AppTheme.cardDecoration,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Manage Blocked Apps',
-                                style: AppTheme.bodySmall.copyWith(
-                                  color: AppTheme.textWhite,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (_blockedAppsCount > 0)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: AppTheme.spacing3,
-                                    vertical: AppTheme.spacing1,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.primaryAccent,
-                                    borderRadius: BorderRadius.circular(AppTheme.radius2xl),
-                                  ),
-                                  child: Text(
-                                    '$_blockedAppsCount selected',
-                                    style: AppTheme.labelSmall.copyWith(
-                                      color: AppTheme.textBlack,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: AppTheme.spacing3),
-                          Text(
-                            'Select which apps should be restricted. All selected apps share the same time limit.',
-                            style: AppTheme.labelSmall,
-                          ),
-                          const SizedBox(height: AppTheme.spacing4),
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                await Navigator.of(context).pushNamed('/app-selection');
-                                // Reload settings to update blocked apps count
-                                await _loadSettings();
-                              },
-                              icon: const Icon(Icons.apps, color: AppTheme.primaryAccent),
-                              label: Text(
-                                'Select Apps',
-                                style: AppTheme.bodySmall.copyWith(
-                                  color: AppTheme.primaryAccent,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              style: AppTheme.outlineButtonStyle.copyWith(
-                                side: WidgetStateProperty.all(
-                                  const BorderSide(color: AppTheme.primaryAccent),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppTheme.spacing8),
-                    // Time Settings Section
-                    _SectionHeader('Time Settings'),
-                    const SizedBox(height: AppTheme.spacing4),
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: AppTheme.cardDecoration,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Daily Limit',
-                            style: AppTheme.bodySmall.copyWith(
-                              color: AppTheme.textWhite,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: AppTheme.spacing2),
-                          Slider(
-                            value: _dailyLimit,
-                            min: 0,
-                            max: 180,
-                            divisions: 36,
-                            activeColor: AppTheme.primaryAccent,
-                            inactiveColor: AppTheme.cardBackground,
-                            onChanged: (value) {
-                              setState(() {
-                                _dailyLimit = value;
-                              });
-                              _saveDailyLimit();
-                            },
-                          ),
-                          Text(
-                            '${_dailyLimit.round()} minutes',
-                            style: AppTheme.bodySmall.copyWith(
-                              color: AppTheme.primaryAccent,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const Divider(
-                            color: AppTheme.secondaryBackground,
-                            thickness: 1,
-                            height: AppTheme.spacing4,
-                          ),
-                          Text(
-                            'Exchange Rate',
-                            style: AppTheme.bodySmall.copyWith(
-                              color: AppTheme.textWhite,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: AppTheme.spacing2),
-                          Text(
-                            '1 pushup = ${_exchangeRate.toStringAsFixed(1)} minutes',
-                            style: AppTheme.bodySmall.copyWith(
-                              color: AppTheme.primaryAccent,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppTheme.spacing8),
-                    // Statistics Section
-                    _SectionHeader('Statistics'),
-                    const SizedBox(height: AppTheme.spacing4),
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: AppTheme.cardDecoration,
-                      child: Column(
-                        children: [
-                          _StatRow('Time Remaining', '${_timeRemaining}m'),
-                          const SizedBox(height: AppTheme.spacing3),
-                          _StatRow('Pushups Today', _pushupsToday.toString()),
-                          const SizedBox(height: AppTheme.spacing3),
-                          _StatRow('Time Earned', '${_timeEarned}m'),
-                          const SizedBox(height: AppTheme.spacing3),
-                          _StatRow('Time Used', '${_timeUsed}m'),
-                          const SizedBox(height: AppTheme.spacing2),
-            SizedBox(
-              width: double.infinity,
-                            child: OutlinedButton(
-                              onPressed: _resetStats,
-                              style: AppTheme.outlineButtonStyle.copyWith(
-                                side: WidgetStateProperty.all(
-                                  const BorderSide(color: AppTheme.borderGray),
-                                ),
-                              ),
-                              child: Text(
-                                'Reset Stats',
-                                style: AppTheme.bodySmall.copyWith(
-                                  color: AppTheme.textGray400,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppTheme.spacing8),
-                    // Permissions Section
-                    _SectionHeader('Permissions'),
-                    const SizedBox(height: AppTheme.spacing4),
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: AppTheme.cardDecoration,
-                      child: Column(
-                        children: [
-                          _PermissionRow('Camera Access', _permissions['camera'] ?? false),
-                          const SizedBox(height: AppTheme.spacing3),
-                          _PermissionRow('Display Over Apps', _permissions['overlay'] ?? false),
-                          const SizedBox(height: AppTheme.spacing3),
-                          _PermissionRow('Usage Access', _permissions['usage_access'] ?? false),
-                          const SizedBox(height: AppTheme.spacing3),
-                          _PermissionRow('Notifications', _permissions['notification'] ?? false),
-                          const SizedBox(height: AppTheme.spacing3),
-                          _PermissionRow('Background Running', true),
-                          const SizedBox(height: AppTheme.spacing2),
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton(
-                              onPressed: _recheckPermissions,
-                              style: AppTheme.outlineButtonStyle.copyWith(
-                                side: WidgetStateProperty.all(
-                                  const BorderSide(color: AppTheme.primaryAccent),
-                                ),
-                              ),
-                              child: Text(
-                                'Recheck Permissions',
-                                style: AppTheme.bodySmall.copyWith(
-                                  color: AppTheme.primaryAccent,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppTheme.spacing8),
-                    // About Section
-                    _SectionHeader('About'),
-                    const SizedBox(height: AppTheme.spacing4),
-            Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: AppTheme.cardDecoration,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                          Text(
-                            'Version 1.0.0',
-                            style: AppTheme.labelSmall,
-                          ),
-                          const SizedBox(height: AppTheme.spacing3),
-                          Row(
-                            children: [
-                              TextButton(
-                                onPressed: () {
-                                  // Terms of Service
-                                },
-                                child: Text(
-                                  'Terms of Service',
-                                  style: AppTheme.bodySmall.copyWith(
-                                    color: AppTheme.primaryAccent,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () {
-                                  // Privacy Policy
-                                },
-                                child: Text(
-                                  'Privacy Policy',
-                                  style: AppTheme.bodySmall.copyWith(
-                                    color: AppTheme.primaryAccent,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
+              TextButton(
+                onPressed: () {},
+                child: const Text('Privacy Policy'),
               ),
+              TextButton(
+                onPressed: () {},
+                child: const Text('Terms of Service'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DataRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _DataRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+          Text(label),
+          Text(value),
+        ],
+      ),
+    );
+  }
+}
+
+class _SwitchTile extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _SwitchTile({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      title: Text(title),
+      subtitle: Text(subtitle),
+      value: value,
+      onChanged: onChanged,
+    );
+  }
+}
+
+class _PermissionStatus {
+  final String label;
+  final bool granted;
+
+  _PermissionStatus({required this.label, required this.granted});
+}
+
+
+
+class _ErrorState extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+
+  const _ErrorState({required this.message, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, color: Colors.red, size: 48),
+            const SizedBox(height: 16),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: onRetry,
+              child: const Text('Try again'),
             ),
           ],
         ),
       ),
-      ),
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  final String title;
-
-  const _SectionHeader(this.title);
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      title,
-      style: AppTheme.bodyMedium.copyWith(
-        color: AppTheme.textGray400,
-        fontWeight: FontWeight.w700,
-      ),
-    );
-  }
-}
-
-class _StatRow extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _StatRow(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: AppTheme.labelSmall,
-        ),
-        Text(
-          value,
-          style: AppTheme.bodySmall.copyWith(
-            color: AppTheme.textWhite,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PermissionRow extends StatelessWidget {
-  final String name;
-  final bool granted;
-
-  const _PermissionRow(this.name, this.granted);
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          name,
-          style: AppTheme.bodySmall.copyWith(
-            color: AppTheme.textWhite,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.all(2),
-          decoration: BoxDecoration(
-            color: AppTheme.successGreen,
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(
-            Icons.check,
-            size: 12,
-            color: AppTheme.textBlack,
-          ),
-        ),
-      ],
     );
   }
 }
