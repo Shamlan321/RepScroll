@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../services/permission_service.dart';
 import '../services/app_usage_monitor.dart';
+import '../services/onboarding_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -20,23 +20,24 @@ class _SplashScreenState extends State<SplashScreen> {
 
   Future<void> _bootstrap() async {
     setState(() {
-      _status = 'Checking permissions...';
+      _status = 'Checking setup...';
     });
 
-    final granted = await PermissionService.ensureAllRequired();
+    // Check if onboarding has been completed
+    final onboardingCompleted = await OnboardingService.isOnboardingCompleted();
 
     if (!mounted) return;
 
-    if (granted) {
+    if (onboardingCompleted) {
       setState(() {
         _status = 'Ready';
       });
-      // Start Instagram monitoring now that permissions are granted.
+      // Start app monitoring
       AppUsageMonitor.start();
       Navigator.of(context).pushReplacementNamed('/dashboard');
     } else {
       setState(() {
-        _status = 'Setup required';
+        _status = 'Starting setup...';
       });
       // Navigate to onboarding/welcome route
       Navigator.of(context).pushReplacementNamed('/onboarding');

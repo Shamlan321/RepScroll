@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import '../services/app_usage_monitor.dart';
 import '../services/blocked_apps_service.dart';
 import '../services/installed_apps_service.dart';
+import '../services/time_bank_manager.dart';
 import '../theme/app_theme.dart';
 import '../widgets/gradient_background.dart';
 
 class AppSelectionScreen extends StatefulWidget {
-  const AppSelectionScreen({super.key});
+  final VoidCallback? onComplete;
+
+  const AppSelectionScreen({super.key, this.onComplete});
 
   @override
   State<AppSelectionScreen> createState() => _AppSelectionScreenState();
@@ -116,15 +119,21 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
                 child: Row(
                   children: [
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white),
-                    ),
-                    const SizedBox(width: 12),
+                    if (widget.onComplete == null)
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white),
+                      ),
+                    if (widget.onComplete == null) const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (widget.onComplete != null)
+                            _ProgressDots(currentStep: 5, totalSteps: 5)
+                          else
+                            _ProgressDots(currentStep: 4, totalSteps: 4),
+                          const SizedBox(height: 12),
                           Text(
                             'Select apps to block',
                             style: AppTheme.heading3.copyWith(fontWeight: FontWeight.w900),
@@ -199,12 +208,20 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                   child: ElevatedButton(
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: () async {
+                      // Reset the time bank to the daily limit after app selection
+                      await TimeBankManager.resetToDailyLimit();
+                      if (widget.onComplete != null) {
+                        widget.onComplete!();
+                      } else {
+                        Navigator.of(context).pushNamed('/dashboard');
+                      }
+                    },
                     style: AppTheme.primaryButtonStyleLarge.copyWith(
                       backgroundColor: const MaterialStatePropertyAll(AppTheme.primaryAccent),
                       foregroundColor: const MaterialStatePropertyAll(AppTheme.textBlack),
                     ),
-                    child: const Text('Save Selection'),
+                    child: const Text('Finish Setup'),
                   ),
                 ),
               ),
@@ -386,6 +403,33 @@ class _AnimatedAppsBackdropState extends State<_AnimatedAppsBackdrop>
         filter: ImageFilter.blur(sigmaX: 120, sigmaY: 120),
         child: const SizedBox.expand(),
       ),
+    );
+  }
+}
+
+class _ProgressDots extends StatelessWidget {
+  final int currentStep;
+  final int totalSteps;
+
+  const _ProgressDots({required this.currentStep, required this.totalSteps});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(totalSteps, (index) {
+        final active = index + 1 == currentStep;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          margin: const EdgeInsets.symmetric(horizontal: 6),
+          width: active ? 24 : 8,
+          height: 8,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: active ? AppTheme.primaryAccent : Colors.white.withOpacity(0.2),
+          ),
+        );
+      }),
     );
   }
 }

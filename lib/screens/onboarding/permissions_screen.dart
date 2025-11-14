@@ -13,7 +13,7 @@ class PermissionsScreen extends StatefulWidget {
   State<PermissionsScreen> createState() => _PermissionsScreenState();
 }
 
-class _PermissionsScreenState extends State<PermissionsScreen> {
+class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindingObserver {
   bool _cameraGranted = false;
   bool _notificationGranted = false;
   bool _overlayGranted = false;
@@ -23,7 +23,22 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshStatuses();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Refresh permissions when user returns from system settings
+      _refreshStatuses();
+    }
   }
 
   Future<void> _refreshStatuses() async {
@@ -70,7 +85,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
       return;
     }
 
-    Navigator.of(context).pushReplacementNamed('/onboarding/setup');
+    Navigator.of(context).pushNamed('/onboarding/daily-usage');
   }
 
   @override
@@ -93,9 +108,9 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton(
-                          onPressed: _continue,
+                          onPressed: () => Navigator.of(context).pushNamed('/onboarding'),
                           child: Text(
-                            'Skip for now',
+                            'Back',
                             style: AppTheme.bodySmall.copyWith(
                               color: AppTheme.textGray500,
                             ),
@@ -103,7 +118,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                         ),
                       ),
                       const SizedBox(height: 24),
-                      _ProgressDots(currentStep: 2, totalSteps: 3),
+                      _ProgressDots(currentStep: 2, totalSteps: 5),
                       const SizedBox(height: 32),
                       Text(
                         'Grant a few permissions',

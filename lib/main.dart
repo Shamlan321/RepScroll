@@ -13,6 +13,10 @@ import 'screens/splash_screen.dart';
 import 'screens/onboarding/welcome_screen.dart';
 import 'screens/onboarding/permissions_screen.dart';
 import 'screens/onboarding/setup_screen.dart';
+import 'screens/onboarding/daily_usage_screen.dart';
+import 'screens/onboarding/target_screen_time_screen.dart';
+import 'screens/onboarding/app_selection_onboarding_screen.dart';
+
 import 'screens/exercise_screen.dart';
 import 'screens/block_overlay_screen.dart';
 import 'screens/settings_screen.dart';
@@ -202,6 +206,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           '/onboarding': (context) => const WelcomeScreen(),
           '/onboarding/permissions': (context) => const PermissionsScreen(),
           '/onboarding/setup': (context) => const SetupScreen(),
+          '/onboarding/daily-usage': (context) => const DailyUsageScreen(),
+          '/onboarding/target-screen-time': (context) => const TargetScreenTimeScreen(),
+          '/onboarding/app-selection': (context) => const AppSelectionOnboardingScreen(),
+
           '/exercise': (context) => const ExerciseScreen(),
           '/settings': (context) => const SettingsScreen(),
           '/app-selection': (context) => const AppSelectionScreen(),

@@ -19,36 +19,26 @@ class WelcomeScreen extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
             child: Column(
               children: [
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () => Navigator.of(context).pushNamed('/onboarding/permissions'),
-                    child: Text(
-                      'Skip',
-                      style: AppTheme.bodySmall.copyWith(
-                        color: AppTheme.textGray500,
-                      ),
-                    ),
-                  ),
-                ),
                 const Spacer(),
                 _HeroIcon(),
                 const SizedBox(height: 32),
                 Text(
-                  'Scrolling is stealing your life',
+                  'Push Up to Scroll Down',
                   textAlign: TextAlign.center,
                   style: AppTheme.heading2.copyWith(fontSize: 36),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'The average person spends 3+ hours daily on social media. That’s 45 days a year. Let’s take that time back.',
+                  'Transform your screen time into fitness time. Earn minutes on social media by doing real pushups.',
                   textAlign: TextAlign.center,
                   style: AppTheme.bodySmall.copyWith(
                     color: AppTheme.textGray500,
                   ),
                 ),
+                const SizedBox(height: 32),
+                _FeatureList(),
                 const Spacer(),
-                _ProgressDots(currentStep: 1, totalSteps: 3),
+                _ProgressDots(currentStep: 1, totalSteps: 5),
                 const SizedBox(height: 24),
                 SizedBox(
                   width: double.infinity,
@@ -58,7 +48,7 @@ class WelcomeScreen extends StatelessWidget {
                       backgroundColor: const MaterialStatePropertyAll(Color(0xFF6A4CFF)),
                       foregroundColor: const MaterialStatePropertyAll(Colors.white),
                     ),
-                    child: const Text('Next'),
+                    child: const Text('Get Started'),
                   ),
                 ),
               ],
@@ -68,6 +58,56 @@ class WelcomeScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _FeatureList extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final features = [
+      _FeatureItem(
+        icon: Icons.fitness_center,
+        text: 'AI-powered pushup tracking',
+      ),
+      _FeatureItem(
+        icon: Icons.timer,
+        text: 'Earn screen time through exercise',
+      ),
+      _FeatureItem(
+        icon: Icons.block,
+        text: 'Smart app blocking when time runs out',
+      ),
+    ];
+
+    return Column(
+      children: features.map((feature) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              feature.icon,
+              color: AppTheme.primaryAccent,
+              size: 20,
+            ),
+            const SizedBox(width: 12),
+            Text(
+              feature.text,
+              style: AppTheme.bodySmall.copyWith(
+                color: AppTheme.textGray500,
+              ),
+            ),
+          ],
+        ),
+      )).toList(),
+    );
+  }
+}
+
+class _FeatureItem {
+  final IconData icon;
+  final String text;
+
+  _FeatureItem({required this.icon, required this.text});
 }
 
 class _HeroIcon extends StatelessWidget {
