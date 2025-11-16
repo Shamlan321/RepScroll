@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../services/pushup_detector.dart';
 import '../services/time_bank_manager.dart';
 import '../services/stats_service.dart';
+import '../services/app_usage_monitor.dart';
 import '../theme/app_theme.dart';
 
 class ExerciseScreen extends StatefulWidget {
@@ -30,6 +31,8 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
   @override
   void initState() {
     super.initState();
+    // Mark exercise screen as active to prevent overlay hide logic from triggering
+    AppUsageMonitor.setExerciseScreenActive(true);
     _initializeCamera();
     _listenToDetector();
     _updateEarnedMinutes();
@@ -52,7 +55,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
 
       _cameraController = CameraController(
         frontCamera,
-        ResolutionPreset.high, // Changed from medium to high for better pose detection
+        ResolutionPreset.low, // Use low resolution for faster initialization and better performance
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.yuv420,
       );
@@ -69,25 +72,23 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
             ? Size(previewSize.height, previewSize.width)
             : Size(previewSize.width, previewSize.height);
         
-        // Debug print
-        print('[ExerciseScreen] Preview size: ${previewSize.width}x${previewSize.height}');
-        print('[ExerciseScreen] Orientation: ${isPortrait ? "Portrait" : "Landscape"}');
-        print('[ExerciseScreen] Image size set to: ${_imageSize!.width}x${_imageSize!.height}');
+        debugPrint('[ExerciseScreen] Preview size: ${previewSize.width}x${previewSize.height}');
+        debugPrint('[ExerciseScreen] Image size set to: ${_imageSize!.width}x${_imageSize!.height}');
       }
 
+      // Start image stream with optimized frame processing
       await _cameraController!.startImageStream((image) async {
         if (_isProcessing || _isDisposed) return;
         _isProcessing = true;
         try {
-          if (_isDisposed) return; // Check again after setting flag
+          if (_isDisposed) return;
           final input = _cameraImageToInputImage(image);
           if (input != null && !_isDisposed) {
             await _detector.processImage(input);
           }
         } catch (e) {
-          // Ignore errors during disposal
           if (!_isDisposed) {
-            print('[ExerciseScreen] Error processing image: $e');
+            debugPrint('[ExerciseScreen] Error processing image: $e');
           }
         } finally {
           _isProcessing = false;
@@ -96,8 +97,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
 
       if (mounted) setState(() {});
     } catch (e) {
-      // ignore: avoid_print
-      print('[ExerciseScreen] Camera init error: $e');
+      debugPrint('[ExerciseScreen] Camera init error: $e');
     }
   }
 
@@ -117,10 +117,11 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
     });
 
     _detector.poseStream.listen((pose) {
-      setState(() {
-        _currentPose = pose;
-      });
-      print('[ExerciseScreen] Pose detected: ${pose != null ? 'Yes' : 'No'}, landmarks: ${pose?.landmarks.length ?? 0}');
+      if (!_isDisposed) {
+        setState(() {
+          _currentPose = pose;
+        });
+      }
     });
   }
 
@@ -158,14 +159,9 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
           _imageSize = Size(size.width, size.height);
           break;
       }
-      // Debug
-      // ignore: avoid_print
-      print('[ExerciseScreen] Effective imageSize for overlay: ${_imageSize!.width}x${_imageSize!.height} (raw ${size.width}x${size.height}, rot=${metadata.rotation})');
-
       return InputImage.fromBytes(bytes: bytes, metadata: metadata);
     } catch (e) {
-      // ignore: avoid_print
-      print('[ExerciseScreen] InputImage conversion error: $e');
+      debugPrint('[ExerciseScreen] InputImage conversion error: $e');
       return null;
     }
   }
@@ -299,12 +295,15 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
           ),
           // Bottom Section
           SafeArea(
+            bottom: true, // Ensure bottom safe area is respected
             child: Align(
               alignment: Alignment.bottomCenter,
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppTheme.spacing6,
-                  vertical: AppTheme.spacing12,
+                padding: const EdgeInsets.only(
+                  left: 24,
+                  right: 24,
+                  bottom: 24, // Extra bottom padding to prevent cut-off
+                  top: 12,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -367,22 +366,18 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
         await _cameraController!.stopImageStream();
       }
     } catch (e) {
-      print('[ExerciseScreen] Error stopping image stream: $e');
+      debugPrint('[ExerciseScreen] Error stopping image stream: $e');
     }
 
     // Save pushups if requested
     if (savePushups && _currentCount > 0) {
       try {
-        // Only add pushups if count is valid (prevent double-counting)
-        final currentTotal = await StatsService.getTodayPushups();
-        // Check if we're adding more than what's already recorded
-        // This prevents accumulation issues
         if (_currentCount > 0) {
           await TimeBankManager.addPushups(_currentCount);
-          print('[ExerciseScreen] Saved $_currentCount pushups (previous total: $currentTotal)');
+          debugPrint('[ExerciseScreen] Saved $_currentCount pushups');
         }
       } catch (e) {
-        print('[ExerciseScreen] Error saving pushups: $e');
+        debugPrint('[ExerciseScreen] Error saving pushups: $e');
       }
     }
 
@@ -391,13 +386,13 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
       await _cameraController?.dispose();
       _cameraController = null;
     } catch (e) {
-      print('[ExerciseScreen] Error disposing camera: $e');
+      debugPrint('[ExerciseScreen] Error disposing camera: $e');
     }
 
     try {
       _detector.close();
     } catch (e) {
-      print('[ExerciseScreen] Error closing detector: $e');
+      debugPrint('[ExerciseScreen] Error closing detector: $e');
     }
 
     // Always navigate to dashboard/home screen
@@ -415,6 +410,9 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
   void dispose() {
     // Mark as disposed to prevent any further processing
     _isDisposed = true;
+    
+    // Mark exercise screen as inactive when leaving
+    AppUsageMonitor.setExerciseScreenActive(false);
     
     // Stop image stream synchronously if still running
     try {
@@ -439,24 +437,19 @@ class _PosePainter extends CustomPainter {
   final Size? imageSize;
   final bool flipHorizontal;
 
-  static const List<List<PoseLandmarkType>> _connections = [
-    // Torso
+  // Essential connections for pushup tracking: shoulders, arms, and face
+  static const List<List<PoseLandmarkType>> _essentialConnections = [
+    // Shoulders
     [PoseLandmarkType.leftShoulder, PoseLandmarkType.rightShoulder],
-    [PoseLandmarkType.leftShoulder, PoseLandmarkType.leftHip],
-    [PoseLandmarkType.rightShoulder, PoseLandmarkType.rightHip],
-    [PoseLandmarkType.leftHip, PoseLandmarkType.rightHip],
     // Left arm
     [PoseLandmarkType.leftShoulder, PoseLandmarkType.leftElbow],
     [PoseLandmarkType.leftElbow, PoseLandmarkType.leftWrist],
     // Right arm
     [PoseLandmarkType.rightShoulder, PoseLandmarkType.rightElbow],
     [PoseLandmarkType.rightElbow, PoseLandmarkType.rightWrist],
-    // Left leg
-    [PoseLandmarkType.leftHip, PoseLandmarkType.leftKnee],
-    [PoseLandmarkType.leftKnee, PoseLandmarkType.leftAnkle],
-    // Right leg
-    [PoseLandmarkType.rightHip, PoseLandmarkType.rightKnee],
-    [PoseLandmarkType.rightKnee, PoseLandmarkType.rightAnkle],
+    // Face (nose to shoulders for head positioning)
+    [PoseLandmarkType.nose, PoseLandmarkType.leftShoulder],
+    [PoseLandmarkType.nose, PoseLandmarkType.rightShoulder],
   ];
 
   @override
@@ -479,10 +472,11 @@ class _PosePainter extends CustomPainter {
     final double scaleY = size.height / imageSize!.height;
     
     print('[PosePainter] Scale factors - X: $scaleX, Y: $scaleY');
-    
+
+    // Use theme colors: dark purple/blue (primaryAccent) and make lines thicker
     final linePaint = Paint()
-      ..color = const Color(0xFF00FF88) // Bright green color for visibility
-      ..strokeWidth = 4.0 // Increased stroke width for better visibility
+      ..color = AppTheme.primaryAccent // Dark cyan/blue theme color
+      ..strokeWidth = 8.0 // Much thicker lines for better visibility
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
@@ -515,20 +509,20 @@ class _PosePainter extends CustomPainter {
       return Offset(x, y);
     }
 
-    // Draw the pose connections
+    // Draw only essential connections for pushup tracking: shoulders, arms, and face
     int drawnLines = 0;
-    for (final pair in _connections) {
+    for (final pair in _essentialConnections) {
       final a = pose!.landmarks[pair.first];
       final b = pose!.landmarks[pair.last];
       if (a == null || b == null) continue;
-      
+
       final pointA = mapPoint(a);
       final pointB = mapPoint(b);
-      
+
       // Bounds check - only draw if points are within canvas bounds
-      if (pointA.dx >= 0 && pointA.dx <= size.width && 
+      if (pointA.dx >= 0 && pointA.dx <= size.width &&
           pointA.dy >= 0 && pointA.dy <= size.height &&
-          pointB.dx >= 0 && pointB.dx <= size.width && 
+          pointB.dx >= 0 && pointB.dx <= size.width &&
           pointB.dy >= 0 && pointB.dy <= size.height) {
         canvas.drawLine(pointA, pointB, linePaint);
         drawnLines++;
@@ -536,29 +530,9 @@ class _PosePainter extends CustomPainter {
         print('[PosePainter] Line skipped - out of bounds: A(${pointA.dx}, ${pointA.dy}), B(${pointB.dx}, ${pointB.dy})');
       }
     }
-    
-    print('[PosePainter] Drew $drawnLines lines');
-    
-    // Also draw circles at each landmark for better visibility
-    final pointPaint = Paint()
-      ..color = const Color(0xFF00FF88)
-      ..style = PaintingStyle.fill;
-    
-    int drawnPoints = 0;
-    for (final landmark in pose!.landmarks.values) {
-      final point = mapPoint(landmark);
-      
-      // Only draw if point is within canvas bounds
-      if (point.dx >= 0 && point.dx <= size.width && 
-          point.dy >= 0 && point.dy <= size.height) {
-        canvas.drawCircle(point, 6.0, pointPaint);
-        drawnPoints++;
-      } else {
-        print('[PosePainter] Point skipped - out of bounds: (${point.dx}, ${point.dy})');
-      }
-    }
-    
-    print('[PosePainter] Drew $drawnPoints points out of ${pose!.landmarks.values.length}');
+
+    print('[PosePainter] Drew $drawnLines essential lines for pushup tracking');
+    // Removed point drawing for cleaner visualization
   }
 
   @override

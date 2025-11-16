@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:ui';
+import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
+import 'dart:math' show min;
 
 import '../services/stats_service.dart';
 import '../services/time_bank_manager.dart';
@@ -79,9 +81,33 @@ class _BlockOverlayScreenState extends State<BlockOverlayScreen> {
   Future<void> _handleDoPushups() async {
     if (_isUnlocking) return;
     setState(() => _isUnlocking = true);
-    await Navigator.of(context).pushNamed('/exercise');
-    await _refreshData();
-    setState(() => _isUnlocking = false);
+
+    try {
+      // First, dismiss the overlay completely by popping it
+      if (mounted) {
+        Navigator.of(context).pop(); // This closes this overlay activity
+
+        // Wait a bit for overlay cleanup, then signal main activity to open exercise screen
+        Future.delayed(const Duration(milliseconds: 300), () async {
+          try {
+            // Use method channel to signal main activity to navigate to exercise screen
+            const MethodChannel overlayChannel = MethodChannel('com.fitscroll.app/overlay');
+            await overlayChannel.invokeMethod('openExercise');
+            debugPrint('[BlockOverlay] Navigation signal sent to main activity');
+          } catch (e) {
+            debugPrint('[BlockOverlay] Error signaling navigation: $e');
+          }
+        });
+      }
+
+      debugPrint('[BlockOverlay] Overlay dismissed successfully');
+    } catch (e) {
+      debugPrint('[BlockOverlay] Error during navigation: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isUnlocking = false);
+      }
+    }
   }
 
   @override
@@ -91,47 +117,79 @@ class _BlockOverlayScreenState extends State<BlockOverlayScreen> {
       _blockedAppName = args['appName'] as String;
     }
 
+    final screenHeight = MediaQuery.of(context).size.height;
+    final screenWidth = MediaQuery.of(context).size.width;
+    
     return Scaffold(
       backgroundColor: Colors.black,
       body: GradientBackground(
         overlay: const _AnimatedOverlayBackdrop(),
         child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Spacer(),
-                _LockedAppBadge(appName: _blockedAppName),
-                const SizedBox(height: 24),
-                Text(
-                  'You’ve used all your time today',
-                  style: AppTheme.heading2.copyWith(fontSize: 34),
-                  textAlign: TextAlign.center,
+          child: Center(
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    // Locked app badge
+                    _LockedAppBadge(appName: _blockedAppName),
+                    const SizedBox(height: 20),
+                    
+                    // Main text
+                    Text(
+                      'You\'ve used all your time today',
+                      style: AppTheme.heading2.copyWith(
+                        fontSize: 28,
+                        height: 1.2,
+                      ),
+                      textAlign: TextAlign.center,
+                      softWrap: true,
+                    ),
+                    const SizedBox(height: 12),
+                    
+                    // Subtitle
+                    Text(
+                      'Earn more time with pushups to unlock $_blockedAppName.',
+                      style: AppTheme.bodySmall.copyWith(
+                        color: AppTheme.textGray500,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 24),
+                    
+                    // Countdown card - compact
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: min(screenWidth - 48, 320),
+                      ),
+                      child: _CountdownCard(
+                        remainingSeconds: _remainingSeconds,
+                        resetDuration: _timeUntilReset,
+                        pushupsToday: _pushupsToday,
+                        isSmallScreen: screenHeight < 700,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    
+                    // Action buttons - compact
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: min(screenWidth - 48, 320),
+                      ),
+                      child: _ActionButtons(
+                        isUnlocking: _isUnlocking,
+                        onDoPushups: _handleDoPushups,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    
+                    // Footer quote
+                    _Footer(),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  'Earn more time with pushups to unlock $_blockedAppName.',
-                  style: AppTheme.bodySmall.copyWith(
-                    color: AppTheme.textGray500,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 28),
-                _CountdownCard(
-                  remainingSeconds: _remainingSeconds,
-                  resetDuration: _timeUntilReset,
-                  pushupsToday: _pushupsToday,
-                ),
-                const SizedBox(height: 28),
-                _ActionButtons(
-                  isUnlocking: _isUnlocking,
-                  onDoPushups: _handleDoPushups,
-                ),
-                const SizedBox(height: 28),
-                _Footer(),
-                const Spacer(),
-              ],
+              ),
             ),
           ),
         ),
@@ -147,45 +205,24 @@ class _LockedAppBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        Container(
-          width: 164,
-          height: 164,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              colors: [Color(0xFF6A4CFF), Color(0xFF9F7BFF)],
-            ),
-            boxShadow: AppTheme.primaryGlow,
-          ),
+    return Container(
+      width: 164,
+      height: 164,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const LinearGradient(
+          colors: [Color(0xFF6A4CFF), Color(0xFF9F7BFF)],
         ),
-        Container(
-          width: 128,
-          height: 128,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(36),
-            color: Colors.black.withOpacity(0.85),
-          ),
-          child: const Icon(Icons.lock_outline, color: Colors.white, size: 48),
+        boxShadow: AppTheme.primaryGlow,
+      ),
+      child: Container(
+        margin: const EdgeInsets.all(18),
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.black,
         ),
-        Positioned(
-          bottom: -24,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.08),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: Colors.white.withOpacity(0.12)),
-            ),
-            child: Text(
-              '$appName locked',
-              style: AppTheme.bodySmall.copyWith(color: Colors.white),
-            ),
-          ),
-        ),
-      ],
+        child: const Icon(Icons.lock_outline, color: Colors.white, size: 48),
+      ),
     );
   }
 }
@@ -194,11 +231,13 @@ class _CountdownCard extends StatelessWidget {
   final int remainingSeconds;
   final Duration resetDuration;
   final int pushupsToday;
+  final bool isSmallScreen;
 
   const _CountdownCard({
     required this.remainingSeconds,
     required this.resetDuration,
     required this.pushupsToday,
+    required this.isSmallScreen,
   });
 
   @override
@@ -221,16 +260,22 @@ class _CountdownCard extends StatelessWidget {
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _StatColumn(
-                label: 'Screen time earned',
-                value: timeEarned,
-                icon: Icons.timer_outlined,
+              Expanded(
+                child: _StatColumn(
+                  label: 'Screen time earned',
+                  value: timeEarned,
+                  icon: Icons.timer_outlined,
+                ),
               ),
-              _StatColumn(
-                label: 'Pushups today',
-                value: '$pushupsToday',
-                icon: Icons.fitness_center,
+              const SizedBox(width: 12),
+              Expanded(
+                child: _StatColumn(
+                  label: 'Pushups today',
+                  value: '$pushupsToday',
+                  icon: Icons.fitness_center,
+                ),
               ),
             ],
           ),
@@ -301,18 +346,24 @@ class _StatColumn extends StatelessWidget {
           child: Icon(icon, color: Colors.white),
         ),
         const SizedBox(width: 12),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: AppTheme.bodySmall.copyWith(color: Colors.white70),
-            ),
-            Text(
-              value,
-              style: AppTheme.heading4.copyWith(fontSize: 22, color: Colors.white),
-            ),
-          ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: AppTheme.bodySmall.copyWith(color: Colors.white70, fontSize: 13),
+                softWrap: true,
+                maxLines: 2,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                value,
+                style: AppTheme.heading4.copyWith(fontSize: 20, color: Colors.white),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -355,7 +406,10 @@ class _ActionButtons extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         TextButton(
-          onPressed: () => Navigator.of(context).maybePop(),
+          onPressed: () {
+            // Pop the overlay and go to home screen
+            Navigator.of(context).popUntil((route) => route.isFirst);
+          },
           child: Text(
             'Come back later',
             style: AppTheme.bodySmall.copyWith(color: AppTheme.textGray500),

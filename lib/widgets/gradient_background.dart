@@ -13,9 +13,9 @@ class GradientBackground extends StatelessWidget {
     this.gradientBegin = Alignment.topCenter,
     this.gradientEnd = Alignment.bottomCenter,
     this.colors = const [
-      Color(0xFF060817),
-      Color(0xFF120B2C),
-      Color(0xFF1E103F),
+      Color(0xFF000000), // Pitch black
+      Color(0xFF000000), // Pitch black
+      Color(0xFF1A0033), // Deep purple
     ],
     this.overlay,
   });

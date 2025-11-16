@@ -9,12 +9,12 @@ class BlockedAppsService {
   static Future<List<String>> getBlockedApps() async {
     final prefs = await SharedPreferences.getInstance();
     final List<String>? apps = prefs.getStringList(_keyBlockedApps);
-    
-    // If no apps are set, default to Instagram for backward compatibility
-    if (apps == null || apps.isEmpty) {
-      return [_defaultInstagramPackage];
+
+    // Return empty list - no default apps should be blocked
+    if (apps == null) {
+      return [];
     }
-    
+
     return apps;
   }
 
@@ -54,4 +54,3 @@ class BlockedAppsService {
   /// Get default Instagram package (for backward compatibility)
   static String get defaultInstagramPackage => _defaultInstagramPackage;
 }
-

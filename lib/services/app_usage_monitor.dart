@@ -22,6 +22,7 @@ class AppUsageMonitor {
   static String? _currentBlockedApp; // Package name of currently active blocked app
   static bool _isBlockedAppActive = false; // Whether any blocked app is currently active
   static bool _overlayShown = false;
+  static bool _exerciseScreenActive = false; // Whether exercise screen is currently active
   
   // Method channels
   static const MethodChannel _overlayChannel = MethodChannel('com.fitscroll.app/overlay');
@@ -174,7 +175,9 @@ class AppUsageMonitor {
         }
         seconds = await TimeBankManager.getBalanceSeconds();
       } else {
-        if (_overlayShown) {
+        // Only hide overlay if exercise screen is not active
+        // Exercise screen should not trigger overlay hide logic
+        if (_overlayShown && !_exerciseScreenActive) {
           await _hideTimeUpOverlay();
         }
       }
@@ -246,6 +249,12 @@ class AppUsageMonitor {
   // Backward compatibility alias
   static Future<void> startMonitoring() async {
     await start();
+  }
+
+  /// Mark exercise screen as active/inactive
+  static void setExerciseScreenActive(bool isActive) {
+    _exerciseScreenActive = isActive;
+    print('[AppUsageMonitor] Exercise screen active: $_exerciseScreenActive');
   }
 }
 

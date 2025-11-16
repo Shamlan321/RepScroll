@@ -24,7 +24,6 @@ class _StatsScreenState extends State<StatsScreen> {
   int _todayTimeEarned = 0;
   int _currentStreak = 0;
   LifetimeStats? _lifetimeStats;
-  List<AchievementStatus> _achievements = const [];
 
   @override
   void initState() {
@@ -42,7 +41,6 @@ class _StatsScreenState extends State<StatsScreen> {
       final earnedFuture = StatsService.getTodayTimeEarned();
       final streakFuture = StatsService.getCurrentStreak();
       final lifetimeFuture = StatsService.getLifetimeStats();
-      final achievementsFuture = StatsService.getAchievementStatuses();
 
       final results = await Future.wait([
         weeklyFuture,
@@ -51,7 +49,6 @@ class _StatsScreenState extends State<StatsScreen> {
         earnedFuture,
         streakFuture,
         lifetimeFuture,
-        achievementsFuture,
       ]);
 
       if (!mounted) return;
@@ -62,7 +59,6 @@ class _StatsScreenState extends State<StatsScreen> {
         _todayTimeEarned = results[3] as int;
         _currentStreak = results[4] as int;
         _lifetimeStats = results[5] as LifetimeStats;
-        _achievements = results[6] as List<AchievementStatus>;
         _loading = false;
       });
     } catch (e) {
@@ -85,8 +81,7 @@ class _StatsScreenState extends State<StatsScreen> {
             color: AppTheme.primaryAccent,
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final horizontalPadding =
-                    constraints.maxWidth > 420 ? 32.0 : 20.0;
+                final horizontalPadding = constraints.maxWidth > 600 ? 32.0 : 16.0;
                 return CustomScrollView(
                   physics: const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),
@@ -118,11 +113,9 @@ class _StatsScreenState extends State<StatsScreen> {
                               const SizedBox(height: 24),
                               _buildWeeklySection(),
                               const SizedBox(height: 24),
-                              _buildLifetimeSection(),
+                              _buildLifetimeAchievements(),
                               const SizedBox(height: 24),
                               _buildStreakSection(),
-                              const SizedBox(height: 24),
-                              _buildAchievementsSection(),
                               const SizedBox(height: 120),
                             ],
                           ],
@@ -171,7 +164,7 @@ class _StatsScreenState extends State<StatsScreen> {
       _MetricCard(
         icon: Icons.timer_outlined,
         gradientColors: const [Color(0xFF2196F3), Color(0xFF03A9F4)],
-        value: '${_todayTimeEarned} min',
+        value: '$_todayTimeEarned min',
         label: 'Time earned',
       ),
       _MetricCard(
@@ -184,25 +177,15 @@ class _StatsScreenState extends State<StatsScreen> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isWide = constraints.maxWidth > 480;
-        if (isWide) {
-          final rowChildren = <Widget>[];
-          for (var i = 0; i < cards.length; i++) {
-            rowChildren.add(Expanded(child: cards[i]));
-            if (i != cards.length - 1) {
-              rowChildren.add(const SizedBox(width: 16));
-            }
-          }
-          return Row(children: rowChildren);
-        }
-        final columnChildren = <Widget>[];
+        // Always use horizontal layout for View All Today's Progress
+        final rowChildren = <Widget>[];
         for (var i = 0; i < cards.length; i++) {
-          columnChildren.add(cards[i]);
+          rowChildren.add(Expanded(child: cards[i]));
           if (i != cards.length - 1) {
-            columnChildren.add(const SizedBox(height: 16));
+            rowChildren.add(const SizedBox(width: 16));
           }
         }
-        return Column(children: columnChildren);
+        return Row(children: rowChildren);
       },
     );
   }
@@ -223,32 +206,37 @@ class _StatsScreenState extends State<StatsScreen> {
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AppTheme.radius3xl),
-        color: Colors.white.withOpacity(0.05),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        color: Colors.white.withValues(alpha: 0.05),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'This Week',
-                    style: AppTheme.heading4.copyWith(fontSize: 22),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '$startDate - $endDate',
-                    style: AppTheme.bodySmall.copyWith(
-                      color: AppTheme.textGray500,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'This Week',
+                      style: AppTheme.heading4.copyWith(fontSize: 22),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      '$startDate - $endDate',
+                      style: AppTheme.bodySmall.copyWith(
+                        color: AppTheme.textGray500,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
+                  ],
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 16),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -294,15 +282,51 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }
 
-  Widget _buildLifetimeSection() {
+  Widget _buildLifetimeAchievements() {
     if (_lifetimeStats == null) return const SizedBox.shrink();
     final stats = _lifetimeStats!;
+
+    // Define achievement items with dynamic data and consistent design
+    final achievements = [
+      _AchievementItemData(
+        icon: Icons.fitness_center,
+        label: 'Total Pushups',
+        value: stats.totalPushups.toString(),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF6A4CFF), Color(0xFF9F7BFF)],
+        ),
+      ),
+      _AchievementItemData(
+        icon: Icons.timer,
+        label: 'Time Earned',
+        value: '${(stats.totalTimeEarnedMinutes / 60).floor()}h ${stats.totalTimeEarnedMinutes % 60}m',
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFF7043), Color(0xFFFF8A65)],
+        ),
+      ),
+      _AchievementItemData(
+        icon: Icons.local_fire_department,
+        label: 'Best Streak',
+        value: '${stats.bestStreak} days',
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFFA726), Color(0xFFFFD54F)],
+        ),
+      ),
+      _AchievementItemData(
+        icon: Icons.emoji_events,
+        label: 'Best Session',
+        value: '${stats.bestSessionPushups} reps',
+        gradient: const LinearGradient(
+          colors: [Color(0xFF4CAF50), Color(0xFF66BB6A)],
+        ),
+      ),
+    ];
 
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AppTheme.radius3xl),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
-        color: Colors.white.withOpacity(0.04),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        color: Colors.white.withValues(alpha: 0.04),
       ),
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -321,53 +345,89 @@ class _StatsScreenState extends State<StatsScreen> {
                 child: const Icon(Icons.emoji_events, color: Colors.white),
               ),
               const SizedBox(width: 16),
-              Text(
-                'Lifetime Achievements',
-                style: AppTheme.heading4,
+              Expanded(
+                child: Text(
+                  'Lifetime Achievements',
+                  style: AppTheme.heading4,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 20),
+          // Use LayoutBuilder for responsive grid layout
           LayoutBuilder(
             builder: (context, constraints) {
-              final isWide = constraints.maxWidth > 420;
-              final tiles = [
-                _LifetimeTile(
-                  label: 'Total Pushups',
-                  value: stats.totalPushups.toString(),
-                ),
-                _LifetimeTile(
-                  label: 'Time Earned',
-                  value:
-                      '${(stats.totalTimeEarnedMinutes / 60).floor()}h ${stats.totalTimeEarnedMinutes % 60}m',
-                ),
-                _LifetimeTile(
-                  label: 'Best Streak',
-                  value: '${stats.bestStreak} days',
-                ),
-                _LifetimeTile(
-                  label: 'Best Session',
-                  value: '${stats.bestSessionPushups} reps',
-                ),
-              ];
-              if (isWide) {
-                final rowChildren = <Widget>[];
-                for (var i = 0; i < tiles.length; i++) {
-                  rowChildren.add(Expanded(child: tiles[i]));
-                  if (i != tiles.length - 1) {
-                    rowChildren.add(const SizedBox(width: 12));
-                  }
-                }
-                return Row(children: rowChildren);
-              }
-              final columnChildren = <Widget>[];
-              for (var i = 0; i < tiles.length; i++) {
-                columnChildren.add(tiles[i]);
-                if (i != tiles.length - 1) {
-                  columnChildren.add(const SizedBox(height: 12));
-                }
-              }
-              return Column(children: columnChildren);
+              final availableWidth = constraints.maxWidth;
+              // Calculate optimal item width for responsive layout
+              const minItemWidth = 140.0;
+              const maxItemsPerRow = 2;
+              const spacing = 12.0;
+
+              // Ensure we don't exceed available width
+              final maxPossibleItems = ((availableWidth + spacing) / (minItemWidth + spacing)).floor().clamp(1, maxItemsPerRow);
+              final totalSpacing = (maxPossibleItems - 1) * spacing;
+              final itemWidth = ((availableWidth - totalSpacing) / maxPossibleItems).floorToDouble();
+
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: achievements.map((achievement) {
+                  return Container(
+                    width: itemWidth,
+                    height: 80, // Fixed height for symmetry, same as Streak Tracker approach
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(18),
+                      color: Colors.white.withValues(alpha: 0.05),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            gradient: achievement.gradient,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            achievement.icon,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                achievement.label,
+                                style: AppTheme.bodySmall.copyWith(
+                                  color: AppTheme.textGray500,
+                                  fontSize: 12,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                achievement.value,
+                                style: AppTheme.heading4.copyWith(fontSize: 14),
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              );
             },
           ),
         ],
@@ -380,8 +440,8 @@ class _StatsScreenState extends State<StatsScreen> {
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AppTheme.radius3xl),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
-        color: Colors.white.withOpacity(0.03),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        color: Colors.white.withValues(alpha: 0.03),
       ),
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -407,12 +467,11 @@ class _StatsScreenState extends State<StatsScreen> {
                           colors: [Color(0xFFFFA726), Color(0xFFFF7043)],
                         )
                       : null,
-                  color:
-                      hasPushups ? null : Colors.white.withOpacity(0.05),
+                  color: hasPushups ? null : Colors.white.withValues(alpha: 0.05),
                   border: Border.all(
                     color: hasPushups
                         ? Colors.transparent
-                        : Colors.white.withOpacity(0.08),
+                        : Colors.white.withValues(alpha: 0.08),
                   ),
                 ),
                 child: Center(
@@ -433,96 +492,6 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }
 
-  Widget _buildAchievementsSection() {
-    if (_achievements.isEmpty) return const SizedBox.shrink();
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(AppTheme.radius3xl),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
-        color: Colors.white.withOpacity(0.04),
-      ),
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Achievements',
-            style: AppTheme.heading4,
-          ),
-          const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final crossAxisCount = constraints.maxWidth > 480 ? 4 : 2;
-              return GridView.builder(
-                itemCount: _achievements.length,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: crossAxisCount,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 1.1,
-                ),
-                itemBuilder: (context, index) {
-                  final achievement = _achievements[index];
-                  final unlocked = achievement.unlocked;
-                  return Container(
-                    decoration: BoxDecoration(
-                      borderRadius:
-                          BorderRadius.circular(AppTheme.radius3xl),
-                      border: Border.all(
-                        color: unlocked
-                            ? Colors.orange.withOpacity(0.6)
-                            : Colors.white.withOpacity(0.06),
-                      ),
-                      gradient: LinearGradient(
-                        colors: unlocked
-                            ? [
-                                const Color(0xFFFFA726).withOpacity(0.4),
-                                const Color(0xFFFF7043).withOpacity(0.2),
-                              ]
-                            : [
-                                Colors.white.withOpacity(0.04),
-                                Colors.white.withOpacity(0.02),
-                              ],
-                      ),
-                    ),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          achievement.emoji,
-                          style: const TextStyle(fontSize: 32),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          achievement.title,
-                          style: AppTheme.bodySmall.copyWith(
-                            color: Colors.white,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          achievement.description,
-                          style: AppTheme.labelSmall.copyWith(
-                            color: AppTheme.textGray500,
-                            fontSize: 12,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _MiniSummaryCard extends StatelessWidget {
@@ -534,66 +503,44 @@ class _MiniSummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        color: Colors.white.withOpacity(0.03),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: AppTheme.bodySmall.copyWith(
-              color: AppTheme.textGray500,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: AppTheme.heading4,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LifetimeTile extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _LifetimeTile({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        color: Colors.white.withOpacity(0.04),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        color: Colors.white.withValues(alpha: 0.03),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            label,
-            style: AppTheme.bodySmall.copyWith(
-              color: AppTheme.textGray500,
+          Flexible(
+            child: Text(
+              title,
+              style: AppTheme.bodySmall.copyWith(
+                color: AppTheme.textGray500,
+                fontSize: 12,
+              ),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            value,
-            style: AppTheme.heading4.copyWith(fontSize: 24),
+          Flexible(
+            child: Text(
+              value,
+              style: AppTheme.heading4.copyWith(fontSize: 16),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+            ),
           ),
         ],
       ),
     );
   }
 }
+
+
 
 class _MetricCard extends StatelessWidget {
   final IconData icon;
@@ -610,47 +557,76 @@ class _MetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Use a fixed font size to ensure consistency across all cards
+    const valueFontSize = 24.0;
+    const labelFontSize = 12.0;
+    const iconPadding = 12.0;
+    const iconSize = 22.0;
+
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AppTheme.radius3xl),
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: gradientColors.map((c) => c.withOpacity(0.7)).toList(),
+          colors: gradientColors.map((c) => c.withValues(alpha: 0.7)).toList(),
         ),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(iconPadding),
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.18),
+              color: Colors.white.withValues(alpha: 0.18),
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: Colors.white),
+            child: Icon(icon, color: Colors.white, size: iconSize),
           ),
-          const SizedBox(height: 16),
-          Text(
-            value,
-            style: AppTheme.heading3.copyWith(
-              fontSize: 30,
-              letterSpacing: -0.5,
+            const SizedBox(height: 16),
+            Text(
+              value,
+              style: AppTheme.heading3.copyWith(
+                fontSize: valueFontSize,
+                letterSpacing: -0.5,
+              ),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            style: AppTheme.bodySmall.copyWith(
-              color: Colors.white.withOpacity(0.75),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              style: AppTheme.bodySmall.copyWith(
+                color: Colors.white.withValues(alpha: 0.75),
+                fontSize: labelFontSize,
+              ),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
             ),
-          ),
         ],
       ),
     );
   }
+}
+
+
+
+class _AchievementItemData {
+  final IconData icon;
+  final String label;
+  final String value;
+  final LinearGradient gradient;
+
+  const _AchievementItemData({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.gradient,
+  });
 }
 
 extension<T> on List<T> {
@@ -712,7 +688,7 @@ class _AnimatedStatsBackdropState extends State<_AnimatedStatsBackdrop>
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: color.withOpacity(0.25),
+        color: color.withValues(alpha: 0.25),
         shape: BoxShape.circle,
       ),
       child: BackdropFilter(

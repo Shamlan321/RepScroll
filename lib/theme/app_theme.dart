@@ -5,10 +5,10 @@ import 'package:google_fonts/google_fonts.dart';
 /// Based on the React design inspiration
 class AppTheme {
   // Color Palette
-  static const Color primaryBackground = Color(0xFF0A0A0A); // Near black
-  static const Color secondaryBackground = Color(0xFF1A1A1A); // Dark gray
-  static const Color cardBackground = Color(0xFF2A2A2A); // Card gray
-  static const Color borderGray = Color(0xFF3A3A3A); // Border gray
+  static const Color primaryBackground = Color(0xFF000000); // Pitch black
+  static const Color secondaryBackground = Color(0xFF0A0A0A); // Near black
+  static const Color cardBackground = Color(0xFF1A1A1A); // Dark gray
+  static const Color borderGray = Color(0xFF2A2A2A); // Border gray
   
   // Accent Colors
   static const Color primaryAccent = Color(0xFF00D9FF); // Cyan/Blue
@@ -29,11 +29,11 @@ class AppTheme {
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: [
-      Color(0xFF0A0A0A),
-      Color(0xFF0A0A0A),
-      Color(0xFF003344),
+      Color(0xFF000000), // Pitch black
+      Color(0xFF000000), // Pitch black
+      Color(0xFF1A0033), // Deep purple
     ],
-    stops: [0.0, 0.5, 1.0],
+    stops: [0.0, 0.7, 1.0],
   );
   
   static const LinearGradient progressGradient = LinearGradient(

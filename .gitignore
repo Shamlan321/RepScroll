@@ -4,9 +4,64 @@
 .flutter-plugins
 .flutter-plugins-dependencies
 .packages
-pubspec.lock    # optional
+pubspec.lock
+build/
+
+# IDE
 .idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+*.iml
+*.iws
+*.ipr
+
+# Android
 android/.gradle/
 android/app/build/
+android/app/debug/
+android/app/profile/
+android/app/release/
+android/.dart_tool/
+android/local.properties
+
+# iOS
+ios/Flutter/Flutter.podspec
+ios/Flutter/Flutter.xcconfig
+ios/Flutter/Generated.xcconfig
+ios/Flutter/ephemeral/
+ios/Pods/
+ios/Podfile.lock
+
+# Linux
 linux/flutter/ephemeral/
-build/
+linux/flutter/generated_plugin_metadata.cmake
+linux/flutter/generated_plugins.cmake
+
+# Windows
+windows/flutter/ephemeral/
+windows/flutter/generated_plugin_metadata.cmake
+windows/flutter/generated_plugins.cmake
+
+# macOS
+macos/Flutter/Flutter.podspec
+macos/Flutter/Flutter.xcconfig
+macos/Flutter/GeneratedPluginRegistrant.swift
+macos/Pods/
+macos/Podfile.lock
+macos/Flutter/ephemeral/
+
+# Web
+web/flutter_service_worker.js
+
+# Coverage
+coverage/
+
+# OS specific
+Thumbs.db
+
+# Local environment
+.env
+.env.local

@@ -15,15 +15,19 @@ import androidx.work.OutOfQuotaPolicy
 import kotlin.jvm.JvmStatic
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
+import android.view.WindowManager
 
 class MainActivity : FlutterActivity() {
     private var flutterEngine: FlutterEngine? = null
-    
+    private var isOverlayMode = false
+
     companion object {
         private const val CHANNEL = "com.fitscroll.app/overlay"
         private const val REQUEST_CODE_OVERLAY = 1001
+        private const val EXTRA_OVERLAY_MODE = "overlay_mode"
+        private const val EXTRA_BLOCKED_APP_NAME = "blocked_app_name"
         private var methodChannel: MethodChannel? = null
-        
+
         @JvmStatic
         fun openExerciseScreen() {
             android.util.Log.d("MainActivity", "openExerciseScreen called")
@@ -35,6 +39,18 @@ class MainActivity : FlutterActivity() {
             } else {
                 android.util.Log.w("MainActivity", "MethodChannel is null, cannot invoke openExercise")
             }
+        }
+
+        @JvmStatic
+        fun launchAsOverlay(context: android.content.Context, appName: String) {
+            val intent = android.content.Intent(context, MainActivity::class.java).apply {
+                putExtra(EXTRA_OVERLAY_MODE, true)
+                putExtra(EXTRA_BLOCKED_APP_NAME, appName)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            context.startActivity(intent)
         }
     }
 
@@ -80,36 +96,49 @@ class MainActivity : FlutterActivity() {
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "showOverlay" -> {
-                    android.util.Log.d("MainActivity", "showOverlay method channel called")
-                    if (checkOverlayPermission()) {
-                        android.util.Log.d("MainActivity", "Overlay permission granted")
-                        
-                        // Get package name from arguments if provided
-                        val arguments = call.arguments as? Map<*, *>
-                        val packageName = arguments?.get("packageName") as? String
-                        
-                        // Send intent to overlay service with package name
-                        val intent = Intent(this@MainActivity, com.fitscroll.app.OverlayService::class.java)
-                        intent.action = "SHOW_OVERLAY"
-                        if (packageName != null && packageName.isNotEmpty()) {
-                            intent.putExtra("packageName", packageName)
+                    android.util.Log.d("MainActivity", "showOverlay method channel called - launching overlay activity")
+                    // Launch the MainActivity in overlay mode to truly block access
+                    val arguments = call.arguments as? Map<*, *>
+                    val packageName = arguments?.get("packageName") as? String ?: "This app"
+
+                    // Convert package name to user-friendly app name for display
+                    val appName = getAppNameFromPackage(packageName)
+
+                    try {
+                        // Check permissions first
+                        if (!checkOverlayPermission()) {
+                            android.util.Log.w("MainActivity", "Overlay permission not granted, cannot show overlay")
+                            result.success(false)
+                            return@setMethodCallHandler
                         }
-                        startService(intent)
-                        
+
+                        // Launch MainActivity in overlay mode
+                        launchAsOverlay(applicationContext, appName)
+
                         result.success(true)
-                    } else {
-                        android.util.Log.w("MainActivity", "Overlay permission not granted")
-                        requestOverlayPermission()
+                    } catch (e: Exception) {
+                        android.util.Log.e("MainActivity", "Error launching overlay: ${e.message}", e)
                         result.success(false)
                     }
                 }
                 "hideOverlay" -> {
-                    // Tell service to hide overlay (but keep service running)
-                    android.util.Log.d("MainActivity", "hideOverlay method channel called")
-                    val intent = Intent(this@MainActivity, OverlayService::class.java)
-                    intent.action = "HIDE_OVERLAY"
-                    startService(intent)
-                    result.success(true)
+                    android.util.Log.d("MainActivity", "hideOverlay method channel called - using Flutter overlay")
+                    // Hide Flutter overlay by invoking navigation method
+                    try {
+                        flutterEngine?.dartExecutor?.binaryMessenger?.let { messenger ->
+                            MethodChannel(messenger, "com.fitscroll.app/navigation").invokeMethod("hideBlockOverlay", null)
+                        }
+
+                        // DEPRECATED: No longer using native overlay service
+                        // val intent = Intent(this@MainActivity, OverlayService::class.java)
+                        // intent.action = "HIDE_OVERLAY"
+                        // startService(intent)
+
+                        result.success(true)
+                    } catch (e: Exception) {
+                        android.util.Log.e("MainActivity", "Error hiding Flutter overlay: ${e.message}", e)
+                        result.success(false)
+                    }
                 }
                 "checkOverlayPermission" -> {
                     result.success(checkOverlayPermission())
@@ -136,9 +165,56 @@ class MainActivity : FlutterActivity() {
         handleIntent(intent)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (isOverlayMode && checkOverlayPermission()) {
+            configureOverlayWindow()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         handleIntent(intent)
+    }
+
+    private fun configureOverlayWindow() {
+        try {
+            // Get the window manager and set overlay window parameters
+            val window = window
+            val layoutParams = window.attributes
+
+            // For blocking overlay, we need:
+            // - TYPE_APPLICATION_OVERLAY to appear on top of other apps
+            // - FLAG_NOT_TOUCH_MODAL so it blocks touches to apps behind it
+            // - FLAG_NOT_FOCUSABLE to prevent stealing focus
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                layoutParams.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                layoutParams.type = WindowManager.LayoutParams.TYPE_PHONE
+            }
+
+            // Set flags to block interaction with underlying apps
+            layoutParams.flags = layoutParams.flags or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_FULLSCREEN
+
+            // Ensure overlay covers the entire screen
+            layoutParams.width = WindowManager.LayoutParams.MATCH_PARENT
+            layoutParams.height = WindowManager.LayoutParams.MATCH_PARENT
+
+            // Set to appear on top
+            layoutParams.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            layoutParams.x = 0
+            layoutParams.y = 0
+
+            window.attributes = layoutParams
+            android.util.Log.d("MainActivity", "Overlay window configured successfully")
+        } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Error configuring overlay window: ${e.message}", e)
+        }
     }
     
     private fun startOverlayServiceIfNeeded() {
@@ -152,13 +228,35 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val action = intent?.getStringExtra("action")
+        if (intent == null) return
+
+        val action = intent.getStringExtra("action")
+        val overlayMode = intent.getBooleanExtra(EXTRA_OVERLAY_MODE, false)
+
+        // Check if this is an overlay launch
+        if (overlayMode) {
+            isOverlayMode = true
+            val blockedAppName = intent.getStringExtra(EXTRA_BLOCKED_APP_NAME) ?: "This app"
+
+            // Pass the blocked app info to Flutter for display
+            flutterEngine?.dartExecutor?.binaryMessenger?.let { messenger ->
+                try {
+                    MethodChannel(messenger, "com.fitscroll.app/navigation").invokeMethod("showBlockOverlay", mapOf(
+                        "appName" to blockedAppName
+                    ))
+                    android.util.Log.d("MainActivity", "Navigated to block overlay for: $blockedAppName")
+                } catch (e: Exception) {
+                    android.util.Log.e("MainActivity", "Error navigating to block overlay: ${e.message}", e)
+                }
+            }
+        }
+
         if (action == "open_exercise") {
             android.util.Log.d("MainActivity", "Handling open_exercise intent")
             // Send message to Flutter to navigate to exercise screen
             // Use the overlay channel since that's what Flutter is listening to
             methodChannel?.invokeMethod("openExercise", null)
-            
+
             // Also try the navigation channel as fallback
             flutterEngine?.dartExecutor?.binaryMessenger?.let { messenger: io.flutter.plugin.common.BinaryMessenger ->
                 MethodChannel(messenger, "com.fitscroll.app/navigation").invokeMethod("openExercise", null)
@@ -308,7 +406,7 @@ class MainActivity : FlutterActivity() {
                         bitmap
                     }
                 }
-                
+
                 // Resize to reasonable size for transmission (64x64 for better quality)
                 val targetSize = 64
                 val resizedBitmap = if (bitmap.width != targetSize || bitmap.height != targetSize) {
@@ -316,12 +414,12 @@ class MainActivity : FlutterActivity() {
                 } else {
                     bitmap
                 }
-                
+
                 // Convert to base64 with PNG compression
                 val outputStream = java.io.ByteArrayOutputStream()
                 resizedBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 85, outputStream)
                 val byteArray = outputStream.toByteArray()
-                
+
                 // Clean up bitmaps if we created a resized one
                 if (resizedBitmap != bitmap) {
                     resizedBitmap.recycle()
@@ -329,11 +427,62 @@ class MainActivity : FlutterActivity() {
                 if (bitmap != drawable && drawable !is android.graphics.drawable.BitmapDrawable) {
                     bitmap.recycle()
                 }
-                
+
                 android.util.Base64.encodeToString(byteArray, android.util.Base64.NO_WRAP)
             } catch (e: Exception) {
                 android.util.Log.e("MainActivity", "Error converting drawable to base64: ${e.message}", e)
                 null
+            }
+        }
+
+        private fun getAppNameFromPackage(packageName: String): String {
+            return try {
+                val pm = packageManager
+                val appInfo = pm.getApplicationInfo(packageName, 0)
+                pm.getApplicationLabel(appInfo).toString()
+            } catch (e: Exception) {
+                android.util.Log.d("MainActivity", "Could not get app name for $packageName: ${e.message}")
+                // Return a more intelligent fallback that reconstructs app names from package names
+                when {
+                    packageName.contains("instagram") -> "Instagram"
+                    packageName.contains("tiktok") -> "TikTok"
+                    packageName.contains("facebook") -> "Facebook"
+                    packageName.contains("youtube") -> "YouTube"
+                    packageName.contains("twitter") -> "Twitter"
+                    packageName.contains("snapchat") -> "Snapchat"
+                    packageName.contains("whatsapp") -> "WhatsApp"
+                    packageName.contains("chrome") -> "Google Chrome"
+                    packageName.contains("firefox") -> "Firefox"
+                    packageName.contains("netflix") -> "Netflix"
+                    packageName.contains("spotify") -> "Spotify"
+                    packageName.contains("discord") -> "Discord"
+                    packageName.contains("telegram") -> "Telegram"
+                    packageName.contains("gmail") -> "Gmail"
+                    packageName.contains("messenger") -> "Messenger"
+                    else -> reconstructAppNameFromPackage(packageName)
+                }
+            }
+        }
+
+        private fun reconstructAppNameFromPackage(packageName: String): String {
+            return try {
+                // Skip common prefixes and split by dots
+                val parts = packageName.split(".")
+                    .filter { it.isNotEmpty() && !it.contains("android") && !it.contains("google") }
+                    .takeLast(2) // Take last 2 meaningful parts
+
+                if (parts.size == 1) {
+                    return parts[0].replaceFirstChar { it.uppercase() }
+                } else {
+                    // If we have multiple parts, capitalize each and join
+                    return parts.joinToString(" ") { part ->
+                        part.replaceFirstChar { it.uppercase() }
+                    }
+                }
+            } catch (e: Exception) {
+                // Final fallback - just the last part capitalized
+                val lastPart = packageName.substringAfterLast(".")
+                return lastPart.replaceFirstChar { it.uppercase() }
             }
         }
     }

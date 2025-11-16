@@ -1,14 +1,19 @@
+import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import 'dart:async';
-import 'dart:ui';
+
+// Services
 import 'services/time_bank_manager.dart';
 import 'services/notification_service.dart';
 import 'services/app_usage_monitor.dart';
 import 'services/stats_service.dart';
 import 'services/blocked_apps_service.dart';
+import 'services/installed_apps_service.dart';
+
+// Screens
 import 'screens/splash_screen.dart';
 import 'screens/onboarding/welcome_screen.dart';
 import 'screens/onboarding/permissions_screen.dart';
@@ -16,18 +21,27 @@ import 'screens/onboarding/setup_screen.dart';
 import 'screens/onboarding/daily_usage_screen.dart';
 import 'screens/onboarding/target_screen_time_screen.dart';
 import 'screens/onboarding/app_selection_onboarding_screen.dart';
-
 import 'screens/exercise_screen.dart';
 import 'screens/block_overlay_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/app_selection_screen.dart';
 import 'screens/stats_screen.dart';
+
+// Models & Providers
 import 'providers/settings_provider.dart';
 import 'theme/app_theme.dart';
 import 'models/stats_models.dart';
 import 'widgets/gradient_background.dart';
 import 'utils/date_helpers.dart';
 import 'widgets/weekly_bar_chart.dart';
+
+// Helper function for fire-and-forget async operations
+void unawaited(Future<void> future) {
+  future.catchError((error, stackTrace) {
+    debugPrint('Background initialization error: $error');
+    debugPrintStack(stackTrace: stackTrace);
+  });
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -59,20 +73,22 @@ void main() async {
     ),
   );
   
-  await TimeBankManager.initialize();
-  await NotificationService.initialize();
-  await AppUsageMonitor.start();
+  // Move heavy initialization to background after app launch
+  // Only initialize critical services synchronously
+  unawaited(TimeBankManager.initialize());
+  unawaited(NotificationService.initialize());
+  // Don't start AppUsageMonitor immediately - let splash screen handle it
 
-  // Set up method channel for navigation from overlay
+  // Set up method channels for overlay and navigation
   const MethodChannel overlayChannel = MethodChannel('com.fitscroll.app/overlay');
   overlayChannel.setMethodCallHandler((call) async {
-    print('[Main] Method call received: ${call.method}');
+    print('[Main] Overlay channel method call received: ${call.method}');
     if (call.method == 'openExercise') {
       print('[Main] Navigating to exercise screen');
       print('[Main] App state key current state: ${_appStateKey.currentState}');
       print('[Main] App is ready: $_appIsReady');
       _navigateToExercise = true;
-      
+
       // If app is ready, trigger navigation handling
       if (_appIsReady && _appStateKey.currentState != null) {
         print('[Main] App is ready, triggering navigation');
@@ -82,6 +98,43 @@ void main() async {
         });
       } else {
         print('[Main] App not ready yet, navigation will be handled when ready');
+      }
+    }
+  });
+
+  // Navigation method channel for showing/hiding block overlays
+  const MethodChannel navigationChannel = MethodChannel('com.fitscroll.app/navigation');
+  navigationChannel.setMethodCallHandler((call) async {
+    print('[Main] Navigation channel method call received: ${call.method}');
+    if (call.method == 'showBlockOverlay') {
+      print('[Main] Showing block overlay screen');
+      final args = call.arguments as Map<dynamic, dynamic>?;
+      final appName = args?['appName'] as String? ?? 'This app';
+
+      // Navigate to block overlay screen
+      try {
+        if (navigatorKey.currentState != null) {
+          navigatorKey.currentState!.pushNamed('/block', arguments: {'appName': appName});
+          print('[Main] Successfully navigated to block overlay');
+        } else {
+          print('[Main] Could not show block overlay: navigatorKey is null');
+        }
+      } catch (e) {
+        print('[Main] Error showing block overlay: $e');
+      }
+    } else if (call.method == 'hideBlockOverlay') {
+      print('[Main] Hiding block overlay screen');
+
+      // Try to pop the overlay screen if it's on top
+      try {
+        if (navigatorKey.currentState != null) {
+          navigatorKey.currentState!.maybePop();
+          print('[Main] Successfully attempted to hide block overlay');
+        } else {
+          print('[Main] Could not hide block overlay: navigatorKey is null');
+        }
+      } catch (e) {
+        print('[Main] Error hiding block overlay: $e');
       }
     }
   });
@@ -263,6 +316,7 @@ class _DashboardPageState extends State<_DashboardPage>
   int _bestStreak = 0;
   List<DailyStats> _weeklyStats = const [];
   List<String> _blockedApps = const [];
+  Map<String, String> _packageNameToAppName = const {};
 
   StreamSubscription<int>? _balanceSubscription;
 
@@ -292,43 +346,62 @@ class _DashboardPageState extends State<_DashboardPage>
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
+    
     try {
       setState(() => _loading = true);
+      
+      // Load critical data first, then secondary data
       await StatsService.ensureDailyStatsUpToDate();
-      final secondsFuture = TimeBankManager.getBalanceSeconds();
-      final pushupsFuture = StatsService.getTodayPushups();
-      final earnedFuture = StatsService.getTodayTimeEarned();
-      final streakFuture = StatsService.getCurrentStreak();
-      final bestStreakFuture = StatsService.getBestStreak();
-      final weeklyFuture = StatsService.getDailyStats(days: 7);
-      final blockedFuture = BlockedAppsService.getBlockedApps();
-
-      final results = await Future.wait([
-        secondsFuture,
-        pushupsFuture,
-        earnedFuture,
-        streakFuture,
-        bestStreakFuture,
-        weeklyFuture,
-        blockedFuture,
+      
+      // Critical data - affects main UI
+      final criticalResults = await Future.wait([
+        TimeBankManager.getBalanceSeconds(),
+        StatsService.getTodayPushups(),
+        StatsService.getTodayTimeEarned(),
       ]);
-
+      
       if (!mounted) return;
+      
+      // Update UI with critical data first
       setState(() {
-        _balanceSeconds = results[0] as int;
-        _todayPushups = results[1] as int;
-        _todayTimeEarned = results[2] as int;
-        _currentStreak = results[3] as int;
-        _bestStreak = results[4] as int;
-        _weeklyStats = results[5] as List<DailyStats>;
-        _blockedApps = (results[6] as List<String>).toList()..sort();
+        _balanceSeconds = criticalResults[0] as int;
+        _todayPushups = criticalResults[1] as int;
+        _todayTimeEarned = criticalResults[2] as int;
+      });
+      
+      // Load secondary data in background
+      final secondaryResults = await Future.wait([
+        StatsService.getCurrentStreak(),
+        StatsService.getBestStreak(),
+        StatsService.getDailyStats(days: 7),
+        BlockedAppsService.getBlockedApps(),
+        InstalledAppsService.getInstalledApps(),
+      ]);
+      
+      if (!mounted) return;
+      
+      final List<String> blockedApps = (secondaryResults[3] as List<String>).toList()..sort();
+      final List<InstalledApp> installedApps = secondaryResults[4] as List<InstalledApp>;
+      
+      // Create app name mapping
+      final Map<String, String> packageNameToAppName = {
+        for (final app in installedApps) app.packageName: app.appName
+      };
+      
+      setState(() {
+        _currentStreak = secondaryResults[0] as int;
+        _bestStreak = secondaryResults[1] as int;
+        _weeklyStats = secondaryResults[2] as List<DailyStats>;
+        _blockedApps = blockedApps;
+        _packageNameToAppName = packageNameToAppName;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      // ignore: avoid_print
-      print('[Dashboard] Error loading data: $e');
+      debugPrint('[Dashboard] Error loading data: $e');
+      if (mounted) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -352,6 +425,8 @@ class _DashboardPageState extends State<_DashboardPage>
                   physics: const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),
                   ),
+                  // Cache extent for better performance
+                  cacheExtent: MediaQuery.of(context).size.height * 2,
                   slivers: [
                     SliverPadding(
                       padding: EdgeInsets.symmetric(
@@ -364,26 +439,60 @@ class _DashboardPageState extends State<_DashboardPage>
                             _buildHeader(context),
                             const SizedBox(height: 24),
                             if (_loading)
-                              const Center(
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 48),
-                                  child: CircularProgressIndicator(
-                                    valueColor: AlwaysStoppedAnimation(
-                                      AppTheme.primaryAccent,
-                                    ),
-                                  ),
-                                ),
-                              )
+                              ..._buildSkeletonContent()
                             else ...[
-                              _buildStreakCard(),
+                              TweenAnimationBuilder<double>(
+                                duration: const Duration(milliseconds: 300),
+                                tween: Tween(begin: 0.0, end: 1.0),
+                                builder: (context, value, child) {
+                                  return Opacity(
+                                    opacity: value,
+                                    child: Transform.translate(
+                                      offset: Offset(0, 20 * (1 - value)),
+                                      child: _buildStreakCard(),
+                                    ),
+                                  );
+                                },
+                              ),
                               const SizedBox(height: 24),
-                              _buildTodaySection(balanceMinutes),
+                              TweenAnimationBuilder<double>(
+                                duration: const Duration(milliseconds: 400),
+                                tween: Tween(begin: 0.0, end: 1.0),
+                                builder: (context, value, child) {
+                                  return Opacity(
+                                    opacity: value,
+                                    child: Transform.translate(
+                                      offset: Offset(0, 20 * (1 - value)),
+                                      child: _buildTodaySection(balanceMinutes),
+                                    ),
+                                  );
+                                },
+                              ),
                               const SizedBox(height: 24),
-                              _buildWeeklyChart(),
-                              const SizedBox(height: 24),
-                              _buildSelectedApps(context),
-                              const SizedBox(height: 24),
-                              _buildQuickActions(context),
+                              // Lazy load these components
+                              // Optimized section loading with single animation controller
+                              if (_loading) ..._buildSkeletonContent() else ...[
+                                // Cache extent for fast scrolling
+                                _OptimizedDashboardSection(
+                                  delay: 0,
+                                  child: _buildStatisticsOption(),
+                                ),
+                                const SizedBox(height: 24),
+                                _OptimizedDashboardSection(
+                                  delay: 100,
+                                  child: _buildWeeklyChart(),
+                                ),
+                                const SizedBox(height: 24),
+                                _OptimizedDashboardSection(
+                                  delay: 200,
+                                  child: _buildSelectedApps(context),
+                                ),
+                                const SizedBox(height: 24),
+                                _OptimizedDashboardSection(
+                                  delay: 300,
+                                  child: _buildQuickActions(context),
+                                ),
+                              ],
                               const SizedBox(height: 120),
                             ],
                           ],
@@ -398,7 +507,7 @@ class _DashboardPageState extends State<_DashboardPage>
         ),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: _buildFloatingActionButton(context),
+      floatingActionButton: _loading ? null : _buildFloatingActionButton(context),
     );
   }
 
@@ -559,45 +668,39 @@ class _DashboardPageState extends State<_DashboardPage>
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, constraints) {
-            final isWide = constraints.maxWidth > 480;
+            // Always use horizontal layout for today's progress widgets
             final cardsWidgets = [
-              _MetricCard(
-                icon: Icons.fitness_center,
-                gradientColors: const [Color(0xFF6A4CFF), Color(0xFF7C83FF)],
-                value: '$_todayPushups',
-                label: 'Pushups',
+              Expanded(
+                child: _MetricCard(
+                  icon: Icons.fitness_center,
+                  gradientColors: const [Color(0xFF6A4CFF), Color(0xFF7C83FF)],
+                  value: '$_todayPushups',
+                  label: 'Pushups',
+                ),
               ),
-              _MetricCard(
-                icon: Icons.timer,
-                gradientColors: const [Color(0xFF2196F3), Color(0xFF00BCD4)],
-                value: '${_todayTimeEarned}m',
-                label: 'Earned',
+              const SizedBox(width: 12),
+              Expanded(
+                child: _MetricCard(
+                  icon: Icons.timer,
+                  gradientColors: const [Color(0xFF2196F3), Color(0xFF00BCD4)],
+                  value: '${_todayTimeEarned}m',
+                  label: 'Earned',
+                ),
               ),
-              _MetricCard(
-                icon: Icons.bolt,
-                gradientColors: const [Color(0xFF34D399), Color(0xFF10B981)],
-                value: '${balanceMinutes.clamp(0, 999)}m',
-                label: 'Remaining',
+              const SizedBox(width: 12),
+              Expanded(
+                child: _MetricCard(
+                  icon: Icons.bolt,
+                  gradientColors: const [Color(0xFF34D399), Color(0xFF10B981)],
+                  value: '${balanceMinutes.clamp(0, 999)}m',
+                  label: 'Remaining',
+                ),
               ),
             ];
-            if (isWide) {
-              final rowChildren = <Widget>[];
-              for (var i = 0; i < cardsWidgets.length; i++) {
-                rowChildren.add(Expanded(child: cardsWidgets[i]));
-                if (i != cardsWidgets.length - 1) {
-                  rowChildren.add(const SizedBox(width: 16));
-                }
-              }
-              return Row(children: rowChildren);
-            }
-            final columnChildren = <Widget>[];
-            for (var i = 0; i < cardsWidgets.length; i++) {
-              columnChildren.add(cardsWidgets[i]);
-              if (i != cardsWidgets.length - 1) {
-                columnChildren.add(const SizedBox(height: 16));
-              }
-            }
-            return Column(children: columnChildren);
+
+            return Row(
+              children: cardsWidgets,
+            );
           },
         ),
       ],
@@ -633,9 +736,47 @@ class _DashboardPageState extends State<_DashboardPage>
                 ),
               ),
             ],
-            ),
-            const SizedBox(height: 24),
+          ),
+          const SizedBox(height: 24),
           WeeklyBarChart(stats: _weeklyStats),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatisticsOption() {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppTheme.radius3xl),
+        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        color: Colors.white.withOpacity(0.05),
+      ),
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Statistics Option',
+                style: AppTheme.heading4,
+              ),
+              TextButton.icon(
+                onPressed: () => Navigator.of(context).pushNamed('/stats'),
+                style: AppTheme.ghostButtonStyle,
+                icon: const Icon(Icons.auto_graph_outlined, size: 18),
+                label: const Text('View All'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'View detailed statistics and progress tracking',
+            style: AppTheme.bodySmall.copyWith(
+              color: AppTheme.textGray400,
+            ),
+          ),
         ],
       ),
     );
@@ -693,7 +834,7 @@ class _DashboardPageState extends State<_DashboardPage>
               spacing: 12,
               runSpacing: 12,
               children: _blockedApps.map((package) {
-                final displayName = _formatPackageName(package);
+                final displayName = _getAppNameForPackage(package);
                 return Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -789,6 +930,46 @@ class _DashboardPageState extends State<_DashboardPage>
     );
   }
 
+  List<Widget> _buildSkeletonContent() {
+    return [
+      _SkeletonCard(height: 160), // Streak card
+      const SizedBox(height: 24),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SkeletonLine(width: 140, height: 24),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(child: _SkeletonCard(height: 120)),
+              const SizedBox(width: 12),
+              Expanded(child: _SkeletonCard(height: 120)),
+              const SizedBox(width: 12),
+              Expanded(child: _SkeletonCard(height: 120)),
+            ],
+          ),
+        ],
+      ),
+      const SizedBox(height: 24),
+      _SkeletonCard(height: 120), // Statistics option
+      const SizedBox(height: 24),
+      _SkeletonCard(height: 200), // Weekly chart
+      const SizedBox(height: 24),
+      _SkeletonCard(height: 140), // Selected apps
+      const SizedBox(height: 24),
+      _SkeletonCard(height: 100), // Quick actions
+      const SizedBox(height: 120),
+    ];
+  }
+
+  String _getAppNameForPackage(String package) {
+    // Return the actual app name if we have it, otherwise fall back to formatted package name
+    if (_packageNameToAppName.containsKey(package)) {
+      return _packageNameToAppName[package] ?? _formatPackageName(package);
+    }
+    return _formatPackageName(package);
+  }
+
   String _formatPackageName(String package) {
     if (package.isEmpty) return package;
     final parts = package.split('.');
@@ -821,6 +1002,15 @@ class _MetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Dynamically calculate font size based on value length
+    double valueFontSize = 32;
+    if (value.length > 3) {
+      valueFontSize = 28;
+    }
+    if (value.length > 4) {
+      valueFontSize = 24;
+    }
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -836,6 +1026,7 @@ class _MetricCard extends StatelessWidget {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Container(
             padding: const EdgeInsets.all(14),
@@ -846,19 +1037,26 @@ class _MetricCard extends StatelessWidget {
             child: Icon(icon, color: Colors.white),
           ),
           const SizedBox(height: 16),
+          // Dynamically sized value
           Text(
             value,
             style: AppTheme.heading3.copyWith(
-              fontSize: 32,
+              fontSize: valueFontSize,
               letterSpacing: -0.5,
             ),
+            maxLines: 2,
+            overflow: TextOverflow.visible,
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
+          // Dynamically sized label
           Text(
             label,
             style: AppTheme.bodySmall.copyWith(
               color: Colors.white.withOpacity(0.7),
+              fontSize: 13,
             ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),
@@ -986,6 +1184,214 @@ class _AnimatedNebulaState extends State<_AnimatedNebula>
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 120, sigmaY: 120),
         child: const SizedBox.expand(),
+      ),
+    );
+  }
+}
+
+// Skeleton loading components
+class _SkeletonCard extends StatefulWidget {
+  final double height;
+  final double? width;
+  final BorderRadius? borderRadius;
+
+  const _SkeletonCard({
+    required this.height,
+    this.width,
+    this.borderRadius,
+  });
+
+  @override
+  State<_SkeletonCard> createState() => _SkeletonCardState();
+}
+
+class _SkeletonCardState extends State<_SkeletonCard>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _animationController;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _animationController = AnimationController(
+      duration: const Duration(milliseconds: 1200),
+      vsync: this,
+    )..repeat();
+    _animation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        return Container(
+          height: widget.height,
+          width: widget.width,
+          decoration: BoxDecoration(
+            borderRadius: widget.borderRadius ?? BorderRadius.circular(AppTheme.radius3xl),
+            gradient: LinearGradient(
+              begin: Alignment(-1.0 - _animation.value, 0.0),
+              end: Alignment(1.0 - _animation.value, 0.0),
+              colors: [
+                Colors.white.withOpacity(0.05),
+                Colors.white.withOpacity(0.15),
+                Colors.white.withOpacity(0.05),
+              ],
+              stops: const [0.0, 0.5, 1.0],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SkeletonLine extends StatefulWidget {
+  final double width;
+  final double height;
+  final BorderRadius? borderRadius;
+
+  const _SkeletonLine({
+    required this.width,
+    required this.height,
+    this.borderRadius,
+  });
+
+  @override
+  State<_SkeletonLine> createState() => _SkeletonLineState();
+}
+
+class _SkeletonLineState extends State<_SkeletonLine>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _animationController;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _animationController = AnimationController(
+      duration: const Duration(milliseconds: 1000),
+      vsync: this,
+    )..repeat();
+    _animation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            borderRadius: widget.borderRadius ?? BorderRadius.circular(8),
+            gradient: LinearGradient(
+              begin: Alignment(-1.0 - _animation.value, 0.0),
+              end: Alignment(1.0 - _animation.value, 0.0),
+              colors: [
+                Colors.white.withOpacity(0.08),
+                Colors.white.withOpacity(0.20),
+                Colors.white.withOpacity(0.08),
+              ],
+              stops: const [0.0, 0.5, 1.0],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// Optimized dashboard section with smooth single-controller animations
+class _OptimizedDashboardSection extends StatefulWidget {
+  final int delay;
+  final Widget child;
+
+  const _OptimizedDashboardSection({
+    required this.delay,
+    required this.child,
+  });
+
+  @override
+  State<_OptimizedDashboardSection> createState() => _OptimizedDashboardSectionState();
+}
+
+class _OptimizedDashboardSectionState extends State<_OptimizedDashboardSection>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _opacity;
+  late Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+
+    _opacity = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 1.0, curve: Curves.easeOut),
+    ));
+
+    _slide = Tween<Offset>(
+      begin: const Offset(0.0, 0.3),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 1.0, curve: Curves.easeOut),
+    ));
+
+    // Start animation after delay
+    Future.delayed(Duration(milliseconds: widget.delay), () {
+      if (mounted) {
+        _controller.forward();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) {
+          return Opacity(
+            opacity: _opacity.value,
+            child: SlideTransition(
+              position: _slide,
+              child: widget.child,
+            ),
+          );
+        },
       ),
     );
   }

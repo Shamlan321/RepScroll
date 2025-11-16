@@ -37,77 +37,99 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    debugPrint('[Settings] initState called');
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      debugPrint('[Settings] First frame rendered');
+    // Load settings immediately without waiting for first frame
     _loadSettings();
-    });
   }
 
   Future<void> _loadSettings() async {
-    debugPrint('[Settings] Loading settings...');
     if (!mounted) return;
+
     setState(() {
       _loading = true;
       _errorMessage = null;
     });
-    try {
-      await StatsService.ensureDailyStatsUpToDate();
-      
-      final settings =
-          Provider.of<SettingsProvider>(context, listen: false);
-      await settings.load();
 
-      final results = await Future.wait([
+    try {
+      final settings = Provider.of<SettingsProvider>(context, listen: false);
+      final startTime = DateTime.now();
+
+      // Load critical settings first (UI critical)
+      await settings.load(); // This is critical and must complete first
+
+      // Parallel load of core data (user will see basic interface immediately)
+      await StatsService.ensureDailyStatsUpToDate(); // Ensure data accuracy first
+
+      final coreFutures = await Future.wait([
         TimeBankManager.getDailyLimitMinutes(),
         TimeBankManager.getBalanceSeconds(),
+      ]);
+
+      // Load secondary stats data (can be delayed slightly)
+      final statsFutures = Future.wait([
         StatsService.getTodayPushups(),
         StatsService.getTodayTimeEarned(),
         StatsService.getTodayTimeUsed(),
+      ]);
+
+      // Load non-critical data in background (won't block UI)
+      final backgroundFutures = Future.wait([
         PermissionService.statusSummary(),
         BlockedAppsService.getBlockedApps(),
       ]);
 
-      if (!mounted) {
-        debugPrint('[Settings] Widget unmounted before setState');
-        return;
-      }
-      
-      debugPrint('[Settings] About to call setState with loaded data');
-      if (!mounted) {
-        debugPrint('[Settings] Widget unmounted, skipping setState');
-        return;
-      }
+      // Update core UI immediately
+      if (!mounted) return;
       setState(() {
-        _dailyLimit = (results[0] as int).toDouble();
+        _dailyLimit = coreFutures[0].toDouble();
+        _timeRemaining = (coreFutures[1] / 60).floor();
         _exchangeRate = settings.pushupMinutesPerRep;
-        _timeRemaining = ((results[1] as int) / 60).floor();
-        _pushupsToday = results[2] as int;
-        _timeEarnedToday = results[3] as int;
-        _timeUsedToday = results[4] as int;
-        _permissions = results[5] as Map<String, bool>;
-        final blockedApps = results[6] as List<String>;
-        _blockedAppsCount = blockedApps.length;
         _resetTime = settings.dailyResetTime;
         _pushNotificationsEnabled = settings.pushNotificationsEnabled;
         _dailyRemindersEnabled = settings.dailyRemindersEnabled;
         _streakAlertsEnabled = settings.streakAlertsEnabled;
-        _loading = false;
       });
-      debugPrint('[Settings] Settings loaded successfully, _loading: false');
-      // Ensure frame is scheduled
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        debugPrint('[Settings] Post-frame callback after setState');
-      });
-    } catch (e, stackTrace) {
-      debugPrint('[Settings] Error while loading settings: $e');
-      debugPrintStack(stackTrace: stackTrace);
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _errorMessage = 'Failed to load settings. Pull to retry.';
-      });
+
+      // Update UI progressively as data becomes available
+      // This gives better user perception of speed
+      try {
+        final statsResults = await statsFutures;
+        if (mounted) {
+          setState(() {
+            _pushupsToday = statsResults[0];
+            _timeEarnedToday = statsResults[1];
+            _timeUsedToday = statsResults[2];
+          });
+        }
+
+        // Background data loads independently
+        final backgroundResults = await backgroundFutures;
+        if (mounted) {
+          setState(() {
+            _permissions = backgroundResults[0] as Map<String, bool>;
+            _blockedAppsCount = (backgroundResults[1] as List<String>).length;
+          });
+        }
+      } catch (statsError) {
+        // Non-critical stats failed, but core settings can still show
+        debugPrint('[Settings] Stats loading failed, but core settings loaded: $statsError');
+      }
+
+      // Mark as fully loaded only after core data is complete
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+
+      final loadTime = DateTime.now().difference(startTime);
+      debugPrint('[Settings] Load time: ${loadTime.inMilliseconds}ms');
+
+    } catch (e) {
+      debugPrint('[Settings] Critical error loading settings: $e');
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _errorMessage = 'Failed to load settings. Pull to retry.';
+        });
+      }
     }
   }
 
@@ -206,97 +228,123 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    debugPrint('[Settings] build() called - loading: $_loading, error: $_errorMessage');
-
-    Widget content;
-    if (_loading) {
-      debugPrint('[Settings] Showing loading indicator');
-      content = const Center(
-        child: CircularProgressIndicator(),
-      );
-    } else if (_errorMessage != null) {
-      debugPrint('[Settings] Showing error state: $_errorMessage');
-      content = _ErrorState(
-        message: _errorMessage!,
-        onRetry: _loadSettings,
-      );
-    } else {
-      debugPrint('[Settings] Building content widgets');
-      content = RefreshIndicator(
-        onRefresh: _loadSettings,
-        child: ListView(
-          padding: const EdgeInsets.all(8.0),
-          children: [
-            _buildHeader(context),
-            _buildPushupRatioSection(),
-            _buildDailyLimitSection(),
-            _buildNotificationsSection(),
-            _buildBlockedAppsSection(context),
-            _buildStatsSummarySection(),
-            _buildPermissionsSection(),
-            _buildAboutSection(),
-          ],
-        ),
-      );
-    }
-
     return Scaffold(
+      backgroundColor: Colors.black,
       appBar: AppBar(
         title: const Text('Settings'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: Colors.white,
       ),
-      body: content,
+      body: _loading
+          ? const _LoadingState()
+          : _errorMessage != null
+              ? _ErrorState(
+                  message: _errorMessage!,
+                  onRetry: _loadSettings,
+                )
+              : RefreshIndicator(
+                  onRefresh: _loadSettings,
+                  color: AppTheme.primaryAccent,
+                  child: _buildContent(),
+                ),
+    );
+  }
+  
+  Widget _buildContent() {
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      children: [
+        _buildPushupRatioSection(),
+        const SizedBox(height: 12),
+        _buildDailyLimitSection(),
+        const SizedBox(height: 12),
+        _buildNotificationsSection(),
+        const SizedBox(height: 12),
+        _buildBlockedAppsSection(context),
+        const SizedBox(height: 12),
+        _buildStatsSummarySection(),
+        const SizedBox(height: 12),
+        _buildPermissionsSection(),
+        const SizedBox(height: 12),
+        _buildAboutSection(),
+        const SizedBox(height: 100), // Bottom padding
+      ],
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
-    return const SizedBox.shrink();
-  }
 
   Widget _buildPushupRatioSection() {
-    return Card(
-      child: ListTile(
-        title: const Text('Pushup to Time Ratio'),
-        subtitle: Text('1 pushup = ${_exchangeRate.toStringAsFixed(1)} min'),
-        trailing: DropdownButton<double>(
-          value: _exchangeRate,
-          items: [1.0, 2.0, 3.0, 4.0, 5.0].map((double value) {
-            return DropdownMenuItem<double>(
-              value: value,
-              child: Text(value.toStringAsFixed(1)),
-            );
-          }).toList(),
-          onChanged: (double? newValue) {
-            if (newValue != null) {
-              _onRatioSelected(newValue);
-            }
-          },
-        ),
+    return _SettingsCard(
+      title: 'Pushup to Time Ratio',
+      child: Column(
+        children: [
+          ListTile(
+            title: const Text('Exchange Rate', style: TextStyle(color: Colors.white)),
+            subtitle: Text(
+              '1 pushup = ${_exchangeRate.toStringAsFixed(1)} min',
+              style: TextStyle(color: AppTheme.textGray400),
+            ),
+            trailing: DropdownButton<double>(
+              value: _exchangeRate,
+              dropdownColor: AppTheme.secondaryBackground,
+              style: const TextStyle(color: Colors.white),
+              items: [1.0, 2.0, 3.0, 4.0, 5.0].map((double value) {
+                return DropdownMenuItem<double>(
+                  value: value,
+                  child: Text('${value.toStringAsFixed(1)} min'),
+                );
+              }).toList(),
+              onChanged: (double? newValue) {
+                if (newValue != null) {
+                  _onRatioSelected(newValue);
+                }
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildDailyLimitSection() {
-    return Card(
-        child: Column(
-          children: [
+    return _SettingsCard(
+      title: 'Daily Time Limit',
+      child: Column(
+        children: [
           ListTile(
-            title: const Text('Daily Time Limit'),
-            subtitle: Text('${_dailyLimit.round()} minutes'),
+            title: const Text('Time Allowance', style: TextStyle(color: Colors.white)),
+            subtitle: Text(
+              '${_dailyLimit.round()} minutes per day',
+              style: TextStyle(color: AppTheme.textGray400),
+            ),
           ),
-          Slider(
-            value: _dailyLimit.clamp(15, 240),
-            min: 15,
-            max: 240,
-            divisions: 15,
-            label: '${_dailyLimit.round()} min',
-            onChanged: (value) => setState(() => _dailyLimit = value),
-            onChangeEnd: _onDailyLimitChanged,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Slider(
+              value: _dailyLimit.clamp(15, 240),
+              min: 15,
+              max: 240,
+              divisions: 15,
+              label: '${_dailyLimit.round()} min',
+              activeColor: AppTheme.primaryAccent,
+              inactiveColor: Colors.white.withOpacity(0.3),
+              onChanged: (value) => setState(() => _dailyLimit = value),
+              onChangeEnd: _onDailyLimitChanged,
+            ),
           ),
           ListTile(
-            title: const Text('Daily Reset Time'),
-            subtitle: Text('Controls when your balance refills each day.'),
+            title: const Text('Daily Reset Time', style: TextStyle(color: Colors.white)),
+            subtitle: Text(
+              'When your balance refills each day',
+              style: TextStyle(color: AppTheme.textGray400),
+            ),
             trailing: OutlinedButton(
               onPressed: _onResetTimeTap,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.primaryAccent,
+                side: BorderSide(color: AppTheme.primaryAccent),
+              ),
               child: Text(_resetTime.format(context)),
             ),
           ),
@@ -346,15 +394,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildBlockedAppsSection(BuildContext context) {
-    return Card(
+    return _SettingsCard(
+      title: 'Blocked Apps',
       child: ListTile(
-        title: const Text('Blocked Apps'),
-        subtitle: Text('$_blockedAppsCount selected'),
+        title: const Text('Selected Apps', style: TextStyle(color: Colors.white)),
+        subtitle: Text(
+          '$_blockedAppsCount apps will be restricted',
+          style: TextStyle(color: AppTheme.textGray400),
+        ),
         trailing: ElevatedButton(
           onPressed: () async {
             await Navigator.of(context).pushNamed('/app-selection');
             await _loadSettings();
           },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.primaryAccent,
+            foregroundColor: Colors.black,
+          ),
           child: const Text('Manage'),
         ),
       ),
@@ -420,7 +476,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   item.granted ? Icons.check_circle : Icons.cancel,
                   color: item.granted ? Colors.green : Colors.red,
                 ),
-                title: Text(item.label),
+                title: Text(
+                  item.label,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                ),
               )),
         ],
       ),
@@ -435,22 +495,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: Text('RepScroll · v1.0.0'),
             subtitle: Text('Stay focused, earn your scroll.'),
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              TextButton(
-                onPressed: () {},
-                child: const Text('Help & Support'),
-              ),
-              TextButton(
-                onPressed: () {},
-                child: const Text('Privacy Policy'),
-              ),
-              TextButton(
-                onPressed: () {},
-                child: const Text('Terms of Service'),
-              ),
-            ],
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return Wrap(
+                  alignment: WrapAlignment.spaceEvenly,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () {},
+                      child: const Text('Help & Support'),
+                    ),
+                    TextButton(
+                      onPressed: () {},
+                      child: const Text('Privacy Policy'),
+                    ),
+                    TextButton(
+                      onPressed: () {},
+                      child: const Text('Terms of Service'),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ],
       ),
@@ -470,8 +539,15 @@ class _DataRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-          Text(label),
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+            ),
+          ),
+          const SizedBox(width: 8),
           Text(value),
         ],
       ),
@@ -512,6 +588,77 @@ class _PermissionStatus {
 
 
 
+// Optimized loading state widget
+class _LoadingState extends StatelessWidget {
+  const _LoadingState();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          CircularProgressIndicator(
+            valueColor: AlwaysStoppedAnimation(AppTheme.primaryAccent),
+          ),
+          SizedBox(height: 16),
+          Text(
+            'Loading settings...',
+            style: TextStyle(color: Colors.white),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// Reusable settings card widget
+class _SettingsCard extends StatelessWidget {
+  final String title;
+  final Widget child;
+  final Widget? trailing;
+
+  const _SettingsCard({
+    required this.title,
+    required this.child,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.secondaryBackground.withOpacity(0.8),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: Colors.white.withOpacity(0.1),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: AppTheme.heading4.copyWith(fontSize: 18),
+                    ),
+                  ),
+                  if (trailing != null) trailing!,
+                ],
+              ),
+            ),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
 class _ErrorState extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;
@@ -531,10 +678,14 @@ class _ErrorState extends StatelessWidget {
             Text(
               message,
               textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white),
             ),
             const SizedBox(height: 16),
             ElevatedButton(
               onPressed: onRetry,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryAccent,
+              ),
               child: const Text('Try again'),
             ),
           ],

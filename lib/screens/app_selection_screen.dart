@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -23,6 +24,10 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
   Set<String> _blockedApps = {};
   bool _loading = true;
   String _searchQuery = '';
+  List<InstalledApp> _filteredApps = [];
+  final Map<String, InstalledApp> _appCache = {};
+  final ScrollController _scrollController = ScrollController();
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -30,28 +35,51 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
     _loadData();
   }
 
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
   Future<void> _loadData() async {
+    if (!mounted) return;
     setState(() => _loading = true);
+    
     try {
-      final installedApps = await InstalledAppsService.getInstalledApps();
-      final blockedApps = await BlockedAppsService.getBlockedApps();
-
-      final installedAppsMap = {
-        for (final app in installedApps) app.packageName: app,
-      };
-
+      // Load data in parallel and cache results
+      final results = await Future.wait([
+        InstalledAppsService.getInstalledApps(),
+        BlockedAppsService.getBlockedApps(),
+      ]);
+      
+      if (!mounted) return;
+      
+      final installedApps = results[0] as List<InstalledApp>;
+      final blockedApps = results[1] as List<String>;
+      
+      // Build app cache for faster lookups
+      _appCache.clear();
+      for (final app in installedApps) {
+        _appCache[app.packageName] = app;
+      }
+      
+      // Add missing blocked apps that aren't installed
       final allApps = List<InstalledApp>.from(installedApps);
       for (final packageName in blockedApps) {
-        if (!installedAppsMap.containsKey(packageName)) {
-          allApps.add(
-            InstalledApp(
-              packageName: packageName,
-              appName: packageName,
-              icon: null,
-            ),
+        if (!_appCache.containsKey(packageName)) {
+          final app = InstalledApp(
+            packageName: packageName,
+            appName: packageName.split('.').last,
+            icon: null,
           );
+          allApps.add(app);
+          _appCache[packageName] = app;
         }
       }
+      
+      // Sort apps alphabetically for consistent display
+      allApps.sort((a, b) => a.appName.toLowerCase().compareTo(b.appName.toLowerCase()));
 
       if (!mounted) return;
       setState(() {
@@ -59,11 +87,36 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
         _blockedApps = blockedApps.toSet();
         _loading = false;
       });
+      
+      // Update filtered apps after state is set
+      _updateFilteredApps();
     } catch (e) {
-      // ignore: avoid_print
-      print('[AppSelectionScreen] Error loading data: $e');
-      if (mounted) setState(() => _loading = false);
+      debugPrint('[AppSelectionScreen] Error loading data: $e');
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
     }
+  }
+
+  void _updateFilteredApps() {
+    if (!mounted) return;
+    
+    List<InstalledApp> filtered;
+    if (_searchQuery.isEmpty) {
+      filtered = _installedApps;
+    } else {
+      final query = _searchQuery.toLowerCase();
+      filtered = _installedApps.where((app) {
+        return app.appName.toLowerCase().contains(query) ||
+            app.packageName.toLowerCase().contains(query);
+      }).toList();
+    }
+    
+    setState(() {
+      _filteredApps = filtered;
+    });
   }
 
   Future<void> _toggleApp(String packageName) async {
@@ -95,16 +148,7 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
     }
   }
 
-  List<InstalledApp> get _filteredApps {
-    if (_searchQuery.isEmpty) {
-      return _installedApps;
-    }
-    final query = _searchQuery.toLowerCase();
-    return _installedApps.where((app) {
-      return app.appName.toLowerCase().contains(query) ||
-          app.packageName.toLowerCase().contains(query);
-    }).toList();
-  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -160,7 +204,17 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
                     border: Border.all(color: Colors.white.withOpacity(0.1)),
                   ),
                   child: TextField(
-                    onChanged: (value) => setState(() => _searchQuery = value),
+                    onChanged: (value) {
+                      setState(() {
+                        _searchQuery = value;
+                      });
+                      
+                      // Debounce search to avoid excessive filtering
+                      _searchDebounce?.cancel();
+                      _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+                        _updateFilteredApps();
+                      });
+                    },
                     style: AppTheme.bodySmall.copyWith(color: Colors.white),
                     decoration: InputDecoration(
                       hintText: 'Search apps...',
@@ -209,11 +263,12 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
                   padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                   child: ElevatedButton(
                     onPressed: () async {
-                      // Reset the time bank to the daily limit after app selection
-                      await TimeBankManager.resetToDailyLimit();
                       if (widget.onComplete != null) {
+                        // Only reset time bank during initial onboarding setup
+                        await TimeBankManager.resetToDailyLimit();
                         widget.onComplete!();
                       } else {
+                        // For post-onboarding app selection changes, just navigate back
                         Navigator.of(context).pushNamed('/dashboard');
                       }
                     },
@@ -243,74 +298,124 @@ class _AppSelectionScreenState extends State<AppSelectionScreen> {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      itemCount: apps.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        final app = apps[index];
-        final isBlocked = _blockedApps.contains(app.packageName);
-        return InkWell(
-          onTap: () => _toggleApp(app.packageName),
+    return RepaintBoundary(
+      child: Scrollbar(
+        thickness: 4,
+        radius: const Radius.circular(2),
+        thumbVisibility: true,
+        controller: _scrollController,
+        child: ListView.builder(
+          controller: _scrollController,
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          itemCount: apps.length,
+          // Use itemExtent for better performance - ensures consistent sizing
+          itemExtent: 88, // Height of each item including padding
+          addAutomaticKeepAlives: false,
+          addRepaintBoundaries: false,
+          itemBuilder: (context, index) {
+            final app = apps[index];
+            final isBlocked = _blockedApps.contains(app.packageName);
+
+            return RepaintBoundary(
+              key: ValueKey(app.packageName), // Prevent unnecessary rebuilds
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _AppListItemOptimized(
+                  key: ValueKey('${app.packageName}_${isBlocked}'),
+                  app: app,
+                  isBlocked: isBlocked,
+                  onToggle: () => _toggleApp(app.packageName),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+// Optimized list item widget for better performance
+class _AppListItemOptimized extends StatelessWidget {
+  final InstalledApp app;
+  final bool isBlocked;
+  final VoidCallback onToggle;
+
+  const _AppListItemOptimized({
+    super.key,
+    required this.app,
+    required this.isBlocked,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onToggle,
+      borderRadius: BorderRadius.circular(24),
+      child: Ink(
+        height: 76, // Fixed height for consistent list performance
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(24),
-          child: Ink(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              gradient: LinearGradient(
-                colors: isBlocked
-                    ? [
-                        const Color(0xFF6A4CFF).withOpacity(0.65),
-                        const Color(0xFF7C3AED).withOpacity(0.45),
-                      ]
-                    : [
-                        Colors.white.withOpacity(0.04),
-                        Colors.white.withOpacity(0.02),
-                      ],
-              ),
-              border: Border.all(
-                color: isBlocked
-                    ? Colors.transparent
-                    : Colors.white.withOpacity(0.08),
-              ),
-            ),
-            child: Row(
-              children: [
-                _AppIcon(app: app),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        app.appName,
-                        style: AppTheme.bodySmall.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        app.packageName,
-                        style: AppTheme.labelSmall.copyWith(
-                          color: AppTheme.textGray500,
-                          fontSize: 12,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                Switch.adaptive(
-                  value: isBlocked,
-                  onChanged: (_) => _toggleApp(app.packageName),
-                  activeColor: AppTheme.primaryAccent,
-                ),
-              ],
-            ),
+          gradient: LinearGradient(
+            colors: isBlocked
+                ? [
+                    const Color(0xFF6A4CFF).withOpacity(0.65),
+                    const Color(0xFF7C3AED).withOpacity(0.45),
+                  ]
+                : [
+                    Colors.white.withOpacity(0.04),
+                    Colors.white.withOpacity(0.02),
+                  ],
           ),
-        );
-      },
+          border: Border.all(
+            color: isBlocked
+                ? Colors.transparent
+                : Colors.white.withOpacity(0.08),
+          ),
+        ),
+        child: Row(
+          children: [
+            _AppIcon(app: app),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    app.appName,
+                    style: AppTheme.bodySmall.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    app.packageName,
+                    style: AppTheme.labelSmall.copyWith(
+                      color: AppTheme.textGray500,
+                      fontSize: 11,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Switch.adaptive(
+              value: isBlocked,
+              onChanged: (_) => onToggle(),
+              activeColor: AppTheme.primaryAccent,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -323,23 +428,26 @@ class _AppIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 52,
-      height: 52,
+      width: 44,
+      height: 44,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         color: Colors.white.withOpacity(0.1),
       ),
       child: app.icon != null
           ? ClipRRect(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(12),
               child: Image(
                 image: app.icon!,
+                width: 44,
+                height: 44,
                 fit: BoxFit.cover,
+                filterQuality: FilterQuality.low, // Improve performance
                 errorBuilder: (_, __, ___) =>
-                    const Icon(Icons.apps, color: Colors.white),
+                    const Icon(Icons.apps, color: Colors.white, size: 24),
               ),
             )
-          : const Icon(Icons.apps, color: Colors.white),
+          : const Icon(Icons.apps, color: Colors.white, size: 24),
     );
   }
 }
@@ -433,4 +541,3 @@ class _ProgressDots extends StatelessWidget {
     );
   }
 }
-
