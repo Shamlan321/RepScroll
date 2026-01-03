@@ -90,10 +90,14 @@ class _FeatureList extends StatelessWidget {
               size: 20,
             ),
             const SizedBox(width: 12),
-            Text(
-              feature.text,
-              style: AppTheme.bodySmall.copyWith(
-                color: AppTheme.textGray500,
+            Flexible(
+              child: Text(
+                feature.text,
+                style: AppTheme.bodySmall.copyWith(
+                  color: AppTheme.textGray500,
+                ),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 2,
               ),
             ),
           ],
@@ -130,11 +134,17 @@ class _HeroIcon extends StatelessWidget {
         Container(
           width: 140,
           height: 140,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(36),
-            color: Colors.black.withOpacity(0.85),
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.transparent,
           ),
-          child: const Icon(Icons.fitness_center, size: 64, color: Colors.white),
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Image.asset(
+              'assets/images/RepScroll_logo.png',
+              fit: BoxFit.contain,
+            ),
+          ),
         ),
       ],
     );

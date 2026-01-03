@@ -1,288 +1,300 @@
-// PushupDetector - ML Kit based pushup counter
-// Note: This detector only counts pushups and displays them.
-// Pushups are saved to TimeBankManager only when user clicks "Done" in ExerciseScreen.
-// This prevents double-counting (once during detection, once on save).
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
-import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
+
+enum PushupState {
+  idle,       // User not in position
+  ready,      // Plank position, arms extended
+  descending, // Going down
+  bottom,     // At the bottom (arms bent)
+  ascending,  // Coming up
+  completed   // Rep finished
+}
 
 class PushupDetector {
   final PoseDetector _poseDetector = PoseDetector(
     options: PoseDetectorOptions(
-      mode: PoseDetectionMode.stream,
+      // Using 'stream' mode for faster inference
+      mode: PoseDetectionMode.stream, 
       model: PoseDetectionModel.accurate,
     ),
   );
 
-  CameraController? _controller;
-  bool _isDetecting = false;
-  int _pushupCount = 0;
-  Function(int)? onPushupCountChanged;
-
+  // Constants
+  static const double ANGLE_EXTENDED = 160.0;
+  static const double ANGLE_BENT = 90.0; // Strict standard
+  static const double VERTICAL_TRAVEL_THRESHOLD = 0.15; // 15% of screen height
+  
+  // State
+  PushupState _state = PushupState.idle;
   int _count = 0;
-  String _stage = 'up'; // 'up' or 'down'
+  bool _isFormValid = false;
+  String _feedback = 'Get into position';
+  
+  // Tracking
+  double? _startY; // Nose Y at 'ready' state
+  double? _lowestY; // Nose Y at 'bottom' state
   DateTime? _lastRepTime;
 
-  // Tunables
-  static const int MIN_REP_INTERVAL_MS = 800; // anti-gaming
-  static const double DOWN_ANGLE_THRESHOLD = 100; // elbow flexed (more forgiving)
-  static const double UP_ANGLE_THRESHOLD = 150; // elbow extended (more realistic)
-  static const int DOWN_HOLD_FRAMES = 2; // dwell for stability (reduced for responsiveness)
-  static const int UP_HOLD_FRAMES = 2; // dwell for stability (reduced for responsiveness)
-  static const double SMOOTHING_FACTOR = 0.7; // EMA smoothing (less smoothing for faster response)
-  static const double MIN_NOSE_DELTA_NORM = 0.015; // relaxed movement detection
+  // Streams
+  final _countController = StreamController<int>.broadcast();
+  final _stateController = StreamController<String>.broadcast();
+  final _feedbackController = StreamController<String>.broadcast();
+  final _poseController = StreamController<Pose?>.broadcast();
+  final _validityController = StreamController<bool>.broadcast();
 
-  // State for smoothing and dwell
-  double? _smoothedElbowAngle;
-  int _downFrames = 0;
-  int _upFrames = 0;
-  int _frameCount = 0;
-
-  final StreamController<int> _countController =
-      StreamController<int>.broadcast();
-  final StreamController<String> _stageController =
-      StreamController<String>.broadcast();
-  final StreamController<Pose?> _poseController =
-      StreamController<Pose?>.broadcast();
-
+  // Getters
   Stream<int> get countStream => _countController.stream;
-  Stream<String> get stageStream => _stageController.stream;
+  Stream<String> get stateStream => _stateController.stream;
+  Stream<String> get feedbackStream => _feedbackController.stream;
   Stream<Pose?> get poseStream => _poseController.stream;
-
+  Stream<bool> get formValidStream => _validityController.stream;
+  
+  PushupState get currentState => _state;
   int get currentCount => _count;
-  String get currentStage => _stage;
 
-  // Process a camera frame converted to InputImage
   Future<void> processImage(InputImage inputImage) async {
     try {
       final poses = await _poseDetector.processImage(inputImage);
-      if (poses.isEmpty) return;
+      
+      if (poses.isEmpty) {
+        _handleNoPose();
+        return;
+      }
+      
       final pose = poses.first;
       _poseController.add(pose);
-      _analyzePushup(pose);
+      _analyzePose(pose);
+      
     } catch (e) {
-      // ignore: avoid_print
-      print('[PushupDetector] Error processing image: $e');
+      debugPrint('[PushupDetector] Error: $e');
+    }
+  }
+  
+  void _handleNoPose() {
+    if (_state != PushupState.idle) {
+      _enterState(PushupState.idle);
+      _updateFeedback('Body not visible');
+      _poseController.add(null);
+      _validityController.add(false);
     }
   }
 
-  void _analyzePushup(Pose pose) {
+  void _analyzePose(Pose pose) {
+    // 1. Check visibility of critical landmarks
     final leftShoulder = pose.landmarks[PoseLandmarkType.leftShoulder];
-    final leftElbow = pose.landmarks[PoseLandmarkType.leftElbow];
-    final leftWrist = pose.landmarks[PoseLandmarkType.leftWrist];
     final rightShoulder = pose.landmarks[PoseLandmarkType.rightShoulder];
+    final leftElbow = pose.landmarks[PoseLandmarkType.leftElbow];
     final rightElbow = pose.landmarks[PoseLandmarkType.rightElbow];
+    final leftWrist = pose.landmarks[PoseLandmarkType.leftWrist];
     final rightWrist = pose.landmarks[PoseLandmarkType.rightWrist];
-    final leftHip = pose.landmarks[PoseLandmarkType.leftHip];
-    final rightHip = pose.landmarks[PoseLandmarkType.rightHip];
+    final nose = pose.landmarks[PoseLandmarkType.nose];
 
-    if (leftElbow == null || leftShoulder == null || leftWrist == null ||
-        rightElbow == null || rightShoulder == null || rightWrist == null) {
-      return;
+    if (leftShoulder == null || rightShoulder == null ||
+        leftElbow == null || rightElbow == null ||
+        leftWrist == null || rightWrist == null || nose == null) {
+      // Allow momentarily missing one or two, but generally we need these
+      // For now, strict check:
+      _updateFeedback('Make sure full upper body is visible');
+      _updateFormValid(false);
+      return; // Can't track without these
     }
 
-    final leftAngle = _calculateAngle(
-      leftShoulder.x, leftShoulder.y,
-      leftElbow.x, leftElbow.y,
-      leftWrist.x, leftWrist.y,
-    );
-    final rightAngle = _calculateAngle(
-      rightShoulder.x, rightShoulder.y,
-      rightElbow.x, rightElbow.y,
-      rightWrist.x, rightWrist.y,
-    );
+    // 2. Calculate average elbow angle
+    final leftAngle = _getAngle(leftShoulder, leftElbow, leftWrist);
+    final rightAngle = _getAngle(rightShoulder, rightElbow, rightWrist);
+    final avgAngle = (leftAngle + rightAngle) / 2;
     
-    // Use the average of both arms for more reliable detection
-    final elbowAngle = (leftAngle + rightAngle) / 2;
+    // 3. Check Form Solidity (Shoulder alignment)
+    final shoulderSlope = (leftShoulder.y - rightShoulder.y).abs();
+    // Assuming landscape or portrait, just check local slope relative to width
+    final shoulderWidth = (leftShoulder.x - rightShoulder.x).abs();
+    bool shouldersLevel = true;
+    if (shoulderWidth > 0) {
+        // If vertical difference is > 30% of width, probably not flat
+        shouldersLevel = (shoulderSlope / shoulderWidth) < 0.3;
+    }
 
-    // Smooth the elbow angle to reduce jitter
-    _smoothedElbowAngle = _smoothedElbowAngle == null
-        ? elbowAngle
-        : (SMOOTHING_FACTOR * _smoothedElbowAngle! + (1 - SMOOTHING_FACTOR) * elbowAngle);
+    if (!shouldersLevel) {
+        _updateFeedback('Keep shoulders level');
+        // We warn but don't hard fail unless extreme?
+        // Let's soft fail form validity
+    }
+    _updateFormValid(shouldersLevel);
 
-    // Enhanced posture validation (very relaxed to avoid false negatives)
-    // We already have leftShoulder and rightShoulder from earlier checks, so they're not null
-    bool postureOk = true;
-    if (leftHip != null && rightHip != null) {
-      // Very relaxed level checks to tolerate camera angles and natural variations
-      final hipLevelOk = (leftHip.y - rightHip.y).abs() < 0.25 * ((leftHip.y + rightHip.y) / 2);
-      final shoulderLevelOk = (leftShoulder.y - rightShoulder.y).abs() < 0.30 * ((leftShoulder.y + rightShoulder.y) / 2);
+    // 4. State Machine Update
+    _updateState(avgAngle, nose.y);
+  }
+
+  void _updateState(double angle, double noseY) {
+    switch (_state) {
+      case PushupState.idle:
+        // Transition to READY if arms extended
+        if (angle > ANGLE_EXTENDED) {
+          _enterState(PushupState.ready);
+          _startY = noseY; // Capture baseline Y
+        } else {
+            _updateFeedback('Straighten your arms to start');
+        }
+        break;
+
+      case PushupState.ready:
+        // Transition to DESCENDING if:
+        // - Angle decreasing
+        // - Nose moving down (Y increasing) relative to start
+        if (angle < ANGLE_EXTENDED - 10) {
+            // Check if actually moving down
+            if (_startY != null && noseY > _startY! + 0.05) { // Moved down 5%
+                _enterState(PushupState.descending);
+            } else if (angle < 140) {
+                 // Or just bent significantly
+                 _enterState(PushupState.descending);
+            }
+        }
+        // Update baseline if still holding top position (drift correction)
+        if (angle > ANGLE_EXTENDED) {
+            _startY = noseY;
+        }
+        break;
+
+      case PushupState.descending:
+         // Transition to BOTTOM if angle < 90
+         if (angle < ANGLE_BENT) {
+             _enterState(PushupState.bottom);
+             _lowestY = noseY;
+         } else if (angle > ANGLE_EXTENDED - 10) {
+             // Aborted rep, went back up
+             _enterState(PushupState.ready);
+             _updateFeedback('Go all the way down!');
+         } else {
+             _updateFeedback('Go Lower...');
+         }
+         break;
+
+      case PushupState.bottom:
+        // Update lowest point
+        if (_lowestY == null || noseY > _lowestY!) {
+            _lowestY = noseY;
+        }
+
+        // Transition to ASCENDING if angle increases
+        if (angle > ANGLE_BENT + 10) {
+            _enterState(PushupState.ascending);
+        }
+        break;
+
+      case PushupState.ascending:
+         // Transition to COMPLETED (READY) if extended
+         if (angle > ANGLE_EXTENDED) {
+            // Verify vertical travel
+             bool significantTravel = true;
+             if (_startY != null && _lowestY != null) {
+                 final travel = _lowestY! - _startY!;
+                 if (travel < VERTICAL_TRAVEL_THRESHOLD) {
+                     significantTravel = false;
+                     _updateFeedback('Too shallow - Go deeper next time');
+                 }
+             }
+
+             if (significantTravel) {
+                 _incrementCount();
+                 _enterState(PushupState.completed); // Flash state
+                 // Immediately go to ready
+                 Future.delayed(const Duration(milliseconds: 200), () {
+                     _enterState(PushupState.ready);
+                 });
+             } else {
+                 // Form bad, reset to ready without count
+                 _enterState(PushupState.ready);
+             }
+         } else if (angle < ANGLE_BENT) {
+             // Went back down?
+             _enterState(PushupState.bottom);
+         }
+         break;
+         
+      case PushupState.completed:
+         // Transitional state
+         break;
+    }
+  }
+  
+  void _enterState(PushupState newState) {
+      if (_state == newState) return;
+      _state = newState;
       
-      postureOk = hipLevelOk && shoulderLevelOk;
-      
-      // Debug logging (only log failures occasionally to avoid spam)
-      if (!postureOk && (_frameCount % 30 == 0)) {
-        print('[PushupDetector] Posture check failed: hipLevelOk=$hipLevelOk, shoulderLevelOk=$shoulderLevelOk');
+      String stateName;
+      switch(newState) {
+          case PushupState.idle: stateName = 'IDLE'; break;
+          case PushupState.ready: 
+            stateName = 'READY'; 
+            _updateFeedback('Ready! Go down.');
+            break;
+          case PushupState.descending: 
+            stateName = 'DOWN'; 
+            break;
+          case PushupState.bottom: 
+            stateName = 'HOLD'; 
+            _updateFeedback('Push Up!');
+            break;
+          case PushupState.ascending: 
+            stateName = 'UP'; 
+            break;
+          case PushupState.completed: 
+            stateName = 'GOOD!'; 
+            _updateFeedback('Good Job!');
+            break;
       }
-    }
+      _stateController.add(stateName);
+      debugPrint('[PushupDetector] State: $stateName');
+  }
 
-    // Note: Nose tracking removed for now as it wasn't being used effectively
-
-    // Don't return early on posture failure - allow detection even with slight misalignment
-    // Only skip if posture is severely off (which we check more leniently above)
-    // if (!postureOk) return;
-
-    // Enhanced frame counting with improved hysteresis
-    // Use a wider transition zone with better logic
-    if (_smoothedElbowAngle! <= DOWN_ANGLE_THRESHOLD) {
-      // Clearly in down position
-      _downFrames++;
-      _upFrames = 0; // Reset up frames immediately when going down
-    } else if (_smoothedElbowAngle! >= UP_ANGLE_THRESHOLD) {
-      // Clearly in up position
-      _upFrames++;
-      _downFrames = 0; // Reset down frames immediately when going up
-    } else {
-      // In transition zone - use relative positioning to determine direction
-      // If closer to down threshold, count as down; if closer to up, count as up
-      final midPoint = (DOWN_ANGLE_THRESHOLD + UP_ANGLE_THRESHOLD) / 2;
-      if (_smoothedElbowAngle! < midPoint) {
-        // Closer to down position
-        _downFrames++;
-        _upFrames = math.max(0, _upFrames - 1); // Decay up frames
-      } else {
-        // Closer to up position
-        _upFrames++;
-        _downFrames = math.max(0, _downFrames - 1); // Decay down frames
+  void _incrementCount() {
+    _count++;
+    _countController.add(_count);
+    _lastRepTime = DateTime.now();
+  }
+  
+  void _updateFeedback(String msg) {
+      if (_feedback != msg) {
+          _feedback = msg;
+          _feedbackController.add(msg);
       }
-    }
+  }
 
-    _frameCount++;
-    
-    // Enhanced transition logic with better debugging (log less frequently)
-    if (_frameCount % 10 == 0) { // Log every 10th frame to reduce spam
-      print('[PushupDetector] Stage: $_stage, Down frames: $_downFrames, Up frames: $_upFrames, Angle: ${_smoothedElbowAngle!.toInt()}°, postureOk=$postureOk');
-    }
-    
-    // Transitions with hysteresis and dwell
-    // Transition up->down
-    if (_stage == 'up' && _downFrames >= DOWN_HOLD_FRAMES) {
-      _stage = 'down';
-      _stageController.add(_stage);
-      _downFrames = 0; // Reset after transition
-      print('[PushupDetector] ⬇️ Transitioned to DOWN (angle: ${_smoothedElbowAngle!.toInt()}°)');
-    }
-    // Transition down->up and COUNT here
-    else if (_stage == 'down' && _upFrames >= UP_HOLD_FRAMES) {
-      _stage = 'up';
-      _stageController.add(_stage);
-      _upFrames = 0; // Reset after transition
-      
-      final now = DateTime.now();
-      if (_lastRepTime == null || now.difference(_lastRepTime!).inMilliseconds >= MIN_REP_INTERVAL_MS) {
-        _lastRepTime = now;
-        _count++;
-        _countController.add(_count);
-        // Don't add pushups here - they will be saved when user clicks "Done"
-        // This prevents double-counting (once during detection, once on save)
-        // ignore: avoid_print
-        print('[PushupDetector] ✅ Pushup #$_count counted on UP transition! (angle: ${_smoothedElbowAngle!.toInt()}°)');
-      } else {
-        final timeSinceLastRep = now.difference(_lastRepTime!).inMilliseconds;
-        print('[PushupDetector] ❌ Pushup rejected - too soon after last rep (${timeSinceLastRep}ms < ${MIN_REP_INTERVAL_MS}ms)');
-      }
+  void _updateFormValid(bool valid) {
+    if (_isFormValid != valid) {
+      _isFormValid = valid;
+      _validityController.add(valid);
     }
   }
 
-  double _calculateAngle(
-    double x1, double y1,
-    double x2, double y2,
-    double x3, double y3,
-  ) {
-    final radians =
-        math.atan2(y3 - y2, x3 - x2) - math.atan2(y1 - y2, x1 - x2);
+  double _getAngle(PoseLandmark first, PoseLandmark mid, PoseLandmark last) {
+    return _calculateAngle(first.x, first.y, mid.x, mid.y, last.x, last.y);
+  }
+
+  double _calculateAngle(double x1, double y1, double x2, double y2, double x3, double y3) {
+    final radians = math.atan2(y3 - y2, x3 - x2) - math.atan2(y1 - y2, x1 - x2);
     var angle = radians.abs() * 180 / math.pi;
     if (angle > 180) angle = 360 - angle;
     return angle;
   }
-
+  
   void reset() {
-    _count = 0;
-    _stage = 'up';
-    _lastRepTime = null;
-    _downFrames = 0;
-    _upFrames = 0;
-    _smoothedElbowAngle = null;
-    _frameCount = 0;
-    _countController.add(_count);
-    _stageController.add(_stage);
+      _count = 0;
+      _state = PushupState.idle;
+      _countController.add(0);
+      _stateController.add('IDLE');
+      _feedbackController.add('Get into position');
   }
 
   Future<void> close() async {
     await _poseDetector.close();
     await _countController.close();
-    await _stageController.close();
+    await _stateController.close();
+    await _feedbackController.close();
     await _poseController.close();
+    await _validityController.close();
   }
-
-  Future<void> initializeCamera() async {
-    final cameras = await availableCameras();
-    if (cameras.isEmpty) {
-      throw Exception('No cameras available');
-    }
-
-    _controller = CameraController(
-      cameras.first,
-      ResolutionPreset.medium,
-    );
-
-    await _controller!.initialize();
-  }
-
-  Future<void> startDetection({Function(int)? onCountChanged}) async {
-    if (_controller == null || !_controller!.value.isInitialized) {
-      throw Exception('Camera not initialized');
-    }
-
-    _isDetecting = true;
-    _pushupCount = 0;
-    onPushupCountChanged = onCountChanged;
-
-    // Simple motion detection - in a real app you'd use ML
-    _controller!.startImageStream((CameraImage image) {
-      if (_isDetecting) {
-        _detectPushup(image);
-      }
-    });
-  }
-
-  void _detectPushup(CameraImage image) {
-    // Simplified detection - just count based on image changes
-    // In a real app, you'd use pose detection or ML
-    
-    // For now, we'll simulate detection based on image properties
-    // This is a placeholder - replace with actual detection logic
-    
-    // Simulate a pushup every few frames (for testing)
-    _frameCount++;
-    
-    if (_frameCount % 60 == 0) { // Roughly every 2 seconds at 30fps
-      _pushupCount++;
-      onPushupCountChanged?.call(_pushupCount);
-      
-      // Don't add pushups here - they will be saved when user clicks "Done"
-      // This prevents double-counting
-      
-      if (kDebugMode) {
-        print('[PushupDetector] Count: $_pushupCount');
-      }
-    }
-  }
-
-  Future<void> stopDetection() async {
-    _isDetecting = false;
-    if (_controller != null && _controller!.value.isStreamingImages) {
-      await _controller!.stopImageStream();
-    }
-  }
-
-  Future<void> dispose() async {
-    await stopDetection();
-    await _controller?.dispose();
-    _controller = null;
-  }
-
-  int get pushupCount => _pushupCount;
 }

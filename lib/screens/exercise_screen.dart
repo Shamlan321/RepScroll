@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import '../services/pushup_detector.dart';
 import '../services/time_bank_manager.dart';
-import '../services/stats_service.dart';
 import '../services/app_usage_monitor.dart';
 import '../theme/app_theme.dart';
+import '../widgets/design_system/neon_button.dart';
+import '../widgets/design_system/glass_container.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 class ExerciseScreen extends StatefulWidget {
   const ExerciseScreen({super.key});
@@ -27,15 +29,39 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
   Pose? _currentPose;
   Size? _imageSize;
   int _earnedMinutes = 0;
+  bool _isFormValid = false;
+  bool _isTrackingStarted = false; // New flag for start screen
 
   @override
   void initState() {
     super.initState();
-    // Mark exercise screen as active to prevent overlay hide logic from triggering
     AppUsageMonitor.setExerciseScreenActive(true);
-    _initializeCamera();
+    WakelockPlus.enable(); // Keep screen awake during exercise
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeCamera();
+    });
     _listenToDetector();
     _updateEarnedMinutes();
+  }
+
+  // ... (rest of file)
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    AppUsageMonitor.setExerciseScreenActive(false);
+    WakelockPlus.disable(); // Allow screen to sleep again
+    try {
+      if (_cameraController != null &&
+          _cameraController!.value.isStreamingImages) {
+        _cameraController!.stopImageStream();
+      }
+    } catch (e) {
+      // Ignore
+    }
+    _cameraController?.dispose();
+    _detector.close();
+    super.dispose();
   }
 
   void _updateEarnedMinutes() async {
@@ -55,29 +81,23 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
 
       _cameraController = CameraController(
         frontCamera,
-        ResolutionPreset.low, // Use low resolution for faster initialization and better performance
+        ResolutionPreset.low,
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.yuv420,
       );
 
       await _cameraController!.initialize();
 
-      // Use preview size for overlay mapping (more stable than raw frame dims)
       final previewSize = _cameraController!.value.previewSize;
       if (previewSize != null) {
-        // The camera preview size is typically reported in landscape orientation
-        // For most devices, we should swap for portrait mode
         final bool isPortrait = previewSize.height > previewSize.width;
         _imageSize = isPortrait
             ? Size(previewSize.height, previewSize.width)
             : Size(previewSize.width, previewSize.height);
-        
-        debugPrint('[ExerciseScreen] Preview size: ${previewSize.width}x${previewSize.height}');
-        debugPrint('[ExerciseScreen] Image size set to: ${_imageSize!.width}x${_imageSize!.height}');
       }
 
-      // Start image stream with optimized frame processing
       await _cameraController!.startImageStream((image) async {
+        if (!_isTrackingStarted) return; // Skip processing if not started
         if (_isProcessing || _isDisposed) return;
         _isProcessing = true;
         try {
@@ -101,25 +121,51 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
     }
   }
 
+  String _feedback = 'Get into position';
+
+  // ... (existing vars)
+
   void _listenToDetector() {
     _detector.countStream.listen((count) {
+      if (count > _currentCount) {
+          HapticFeedback.heavyImpact();
+          
+          // Real-time saving: Add the delta (new pushups) immediately
+          final delta = count - _currentCount;
+          if (delta > 0) {
+            TimeBankManager.addPushups(delta);
+          }
+      }
       setState(() {
         _currentCount = count;
       });
       _updateEarnedMinutes();
-      HapticFeedback.selectionClick();
     });
 
-    _detector.stageStream.listen((stage) {
+    _detector.stateStream.listen((stage) {
       setState(() {
         _currentStage = stage;
       });
+    });
+    
+    _detector.feedbackStream.listen((msg) {
+        setState(() {
+            _feedback = msg;
+        });
     });
 
     _detector.poseStream.listen((pose) {
       if (!_isDisposed) {
         setState(() {
           _currentPose = pose;
+        });
+      }
+    });
+
+    _detector.formValidStream.listen((isValid) {
+      if (!_isDisposed && _isFormValid != isValid) {
+        setState(() {
+          _isFormValid = isValid;
         });
       }
     });
@@ -134,10 +180,9 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
       final bytes = allBytes.done().buffer.asUint8List();
 
       final rotationInt = _cameraController?.description.sensorOrientation ?? 0;
-      final rotation =
-          InputImageRotationValue.fromRawValue(rotationInt) ?? InputImageRotation.rotation0deg;
+      final rotation = InputImageRotationValue.fromRawValue(rotationInt) ??
+          InputImageRotation.rotation0deg;
 
-      // Use actual raw image size as metadata to match the ByteBuffer size
       final size = Size(image.width.toDouble(), image.height.toDouble());
 
       final metadata = InputImageMetadata(
@@ -147,8 +192,6 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
         bytesPerRow: image.planes.first.bytesPerRow,
       );
 
-      // Update overlay imageSize to effective rotated dimensions used by ML Kit
-      // This ensures the painter scales landmarks to the same aspect as the preview
       switch (metadata.rotation) {
         case InputImageRotation.rotation90deg:
         case InputImageRotation.rotation270deg:
@@ -168,38 +211,42 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isReady = _cameraController != null && _cameraController!.value.isInitialized;
+    final isReady =
+        _cameraController != null && _cameraController!.value.isInitialized;
 
     if (!isReady) {
       return const Scaffold(
+        backgroundColor: AppTheme.background,
         body: Center(child: CircularProgressIndicator()),
       );
     }
 
     return Scaffold(
-      backgroundColor: AppTheme.secondaryBackground,
+      backgroundColor: AppTheme.background,
       body: Stack(
         fit: StackFit.expand,
         children: [
           // Camera Preview
-          Center(
+          SizedBox.expand(
             child: Builder(builder: (context) {
               final orientation = MediaQuery.of(context).orientation;
               final pv = _cameraController!.value.previewSize!;
-              final double previewW = orientation == Orientation.portrait ? pv.height : pv.width;
-              final double previewH = orientation == Orientation.portrait ? pv.width : pv.height;
+              final double previewW =
+                  orientation == Orientation.portrait ? pv.height : pv.width;
+              final double previewH =
+                  orientation == Orientation.portrait ? pv.width : pv.height;
 
-              return ClipRect(
-                child: FittedBox(
-                  fit: BoxFit.cover,
-                  child: SizedBox(
-                    width: previewW,
-                    height: previewH,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        CameraPreview(_cameraController!),
-                        // Gradient overlay
+              return FittedBox(
+                fit: BoxFit.cover,
+                child: SizedBox(
+                  width: previewW,
+                  height: previewH,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CameraPreview(_cameraController!),
+                      // Gradient overlay for better text visibility (active mode)
+                      if (_isTrackingStarted)
                         Container(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -210,178 +257,214 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
                                 Colors.transparent,
                                 Colors.black.withOpacity(0.8),
                               ],
-                              stops: const [0.0, 0.5, 1.0],
+                              stops: const [0.0, 0.4, 1.0],
                             ),
                           ),
                         ),
+                      // Heavy overlay for start screen (inactive mode)
+                      if (!_isTrackingStarted)
+                         Container(color: Colors.black.withOpacity(0.7)),
+                         
+                      if (_isTrackingStarted)
                         CustomPaint(
                           painter: _PosePainter(
                             pose: _currentPose,
                             imageSize: _imageSize,
-                            flipHorizontal: _cameraController!.description.lensDirection == CameraLensDirection.front,
+                            flipHorizontal: _cameraController!
+                                    .description.lensDirection ==
+                                CameraLensDirection.front,
+                            isFormValid: _isFormValid,
                           ),
                         ),
-                      ],
-                    ),
+                    ],
                   ),
                 ),
               );
             }),
           ),
-          // Top Section
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTheme.spacing6,
-                vertical: AppTheme.spacing12,
-              ),
-              child: Column(
-                children: [
-                  // Close Button
-                  Align(
-                    alignment: Alignment.topLeft,
-                    child: IconButton(
-                      onPressed: () => _handleExit(),
-                      icon: const Icon(Icons.close, color: AppTheme.textWhite),
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.black.withOpacity(0.3),
-                        shape: const CircleBorder(),
-                      ),
+
+          // Start Screen UI
+          if (!_isTrackingStarted)
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    // Back button at top left
+                    Align(
+                        alignment: Alignment.topLeft,
+                        child: GlassContainer(
+                            padding: const EdgeInsets.all(12),
+                            borderRadius: BorderRadius.circular(50),
+                            onTap: () => _handleExit(),
+                            child: const Icon(Icons.close, color: Colors.white),
+                        ),
                     ),
-                  ),
-                  const SizedBox(height: AppTheme.spacing8),
-                  // Pushup Count Display
-                  Column(
-                    children: [
-                      Text(
-                        '$_currentCount',
-                        style: AppTheme.heading1.copyWith(
-                          fontSize: 120,
-                          height: 1.0,
-                        ),
-                      ),
-                      const SizedBox(height: AppTheme.spacing2),
-                      Text(
-                        'PUSHUPS',
-                        style: AppTheme.bodyLarge.copyWith(
-                          fontSize: 24,
-                          color: AppTheme.textGray300,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: AppTheme.spacing4),
-                      // Green Badge
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppTheme.spacing6,
-                          vertical: AppTheme.spacing2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.successGreen,
-                          borderRadius: BorderRadius.circular(AppTheme.radius2xl),
-                        ),
-                        child: Text(
-                          '$_currentCount reps = $_earnedMinutes minutes',
-                          style: AppTheme.labelMedium.copyWith(
-                            color: AppTheme.textBlack,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                    const Spacer(),
+                    
+                    const Icon(Icons.phone_android, size: 64, color: Colors.white),
+                    const SizedBox(height: 24),
+                    Text(
+                      'Place Phone on Floor',
+                      style: AppTheme.headlineMedium.copyWith(color: Colors.white),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Lean it against a wall or object.\nEnsure your full body is visible.',
+                      style: AppTheme.bodyLarge.copyWith(color: AppTheme.textSecondary),
+                      textAlign: TextAlign.center,
+                    ),
+                    
+                    const Spacer(),
+                    NeonButton(
+                      text: 'Start Pushups',
+                      icon: Icons.play_arrow,
+                      onPressed: () {
+                          setState(() {
+                              _isTrackingStarted = true;
+                          });
+                      },
+                      fullWidth: true,
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+                ),
               ),
             ),
-          ),
-          // Bottom Section
-          SafeArea(
-            bottom: true, // Ensure bottom safe area is respected
-            child: Align(
-              alignment: Alignment.bottomCenter,
+
+
+          // Active Tracking UI
+          if (_isTrackingStarted)
+            SafeArea(
               child: Padding(
-                padding: const EdgeInsets.only(
-                  left: 24,
-                  right: 24,
-                  bottom: 24, // Extra bottom padding to prevent cut-off
-                  top: 12,
-                ),
+                padding: const EdgeInsets.all(24),
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Position Indicator
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppTheme.spacing8,
-                        vertical: AppTheme.spacing3,
-                      ),
-                      decoration: AppTheme.warningBadgeDecoration,
-                      child: Text(
-                        _currentStage.toUpperCase(),
-                        style: AppTheme.bodyLarge.copyWith(
-                          fontSize: 20,
-                          color: AppTheme.textBlack,
-                          fontWeight: FontWeight.w800,
+                    // Header
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        GlassContainer( // Exit button (Active mode)
+                          padding: const EdgeInsets.all(12),
+                          borderRadius: BorderRadius.circular(50),
+                          onTap: () => _handleExit(), // Standard exit
+                          child: const Icon(Icons.close, color: Colors.white),
                         ),
-                      ),
+                        GlassContainer(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          borderRadius: BorderRadius.circular(20),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.timer,
+                                  color: AppTheme.primary, size: 16),
+                              const SizedBox(width: 8),
+                              Text(
+                                '$_earnedMinutes min earned',
+                                style: AppTheme.labelLarge
+                                    .copyWith(color: Colors.white),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: AppTheme.spacing6),
-                    // Done Button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 56,
-                      child: ElevatedButton(
-                        onPressed: () => _handleExit(savePushups: true),
-                        style: AppTheme.primaryButtonStyleLarge,
+                    const SizedBox(height: 32),
+                    
+                    // LIVE FEEDBACK
+                    if (_feedback.isNotEmpty)
+                      GlassContainer(
+                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                        borderRadius: BorderRadius.circular(16),
                         child: Text(
-                          'DONE',
-                          style: AppTheme.labelLarge,
+                            _feedback.toUpperCase(),
+                            style: AppTheme.headlineMedium.copyWith(
+                                color: _isFormValid ? AppTheme.accent : AppTheme.textSecondary,
+                                fontSize: 20, // Slightly smaller
+                                letterSpacing: 1.2,
+                            ),
+                            textAlign: TextAlign.center,
                         ),
                       ),
+                    const SizedBox(height: 24),
+                    
+                    // Counter
+                    Column(
+                      children: [
+                        Text(
+                          '$_currentCount',
+                          style: AppTheme.displayLarge.copyWith(
+                            fontSize: 120,
+                            height: 1.0,
+                            shadows: [
+                              Shadow(
+                                color: AppTheme.primary.withOpacity(0.5),
+                                blurRadius: 20,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          'PUSHUPS',
+                          style: AppTheme.headlineMedium.copyWith(
+                            color: AppTheme.textSecondary,
+                            letterSpacing: 2,
+                          ),
+                        ),
+                      ],
+                    ),
+                    
+                    const Spacer(),
+                    
+                    NeonButton(
+                      text: 'Finish Workout',
+                      onPressed: () => _handleExit(),
+                      fullWidth: true,
                     ),
                   ],
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
 
-  Future<void> _handleExit({bool savePushups = false}) async {
+  Future<void> _handleExit() async {
     if (_isDisposed) return;
-    
+
     setState(() {
       _isDisposed = true;
     });
 
-    // Wait for any ongoing processing to complete
-    while (_isProcessing) {
-      await Future.delayed(const Duration(milliseconds: 50));
+    // Real-time saving is now handled in listenToDetector.
+    // We don't need to save here, as it's already done incrementally.
+
+    if (mounted) {
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        '/dashboard',
+        (route) => false,
+      );
     }
 
-    // Stop image stream first
+    // Cleanup resources
+    _cleanupResources();
+  }
+
+  Future<void> _cleanupResources() async {
+    // ... cleanup ...
+
     try {
-      if (_cameraController != null && _cameraController!.value.isStreamingImages) {
+      if (_cameraController != null &&
+          _cameraController!.value.isStreamingImages) {
         await _cameraController!.stopImageStream();
       }
     } catch (e) {
       debugPrint('[ExerciseScreen] Error stopping image stream: $e');
     }
 
-    // Save pushups if requested
-    if (savePushups && _currentCount > 0) {
-      try {
-        if (_currentCount > 0) {
-          await TimeBankManager.addPushups(_currentCount);
-          debugPrint('[ExerciseScreen] Saved $_currentCount pushups');
-        }
-      } catch (e) {
-        debugPrint('[ExerciseScreen] Error saving pushups: $e');
-      }
-    }
-
-    // Dispose camera and detector
     try {
       await _cameraController?.dispose();
       _cameraController = null;
@@ -394,123 +477,73 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
     } catch (e) {
       debugPrint('[ExerciseScreen] Error closing detector: $e');
     }
-
-    // Always navigate to dashboard/home screen
-    // This ensures consistent behavior regardless of how the exercise screen was opened
-    // (whether from overlay with pushReplacementNamed or from app with pushNamed)
-    if (mounted) {
-      Navigator.of(context).pushNamedAndRemoveUntil(
-        '/dashboard',
-        (route) => false, // Remove all previous routes to ensure clean navigation stack
-      );
-    }
   }
 
-  @override
-  void dispose() {
-    // Mark as disposed to prevent any further processing
-    _isDisposed = true;
-    
-    // Mark exercise screen as inactive when leaving
-    AppUsageMonitor.setExerciseScreenActive(false);
-    
-    // Stop image stream synchronously if still running
-    try {
-      if (_cameraController != null && _cameraController!.value.isStreamingImages) {
-        _cameraController!.stopImageStream();
-      }
-    } catch (e) {
-      // Ignore errors during disposal
-    }
 
-    // Dispose resources
-    _cameraController?.dispose();
-    _detector.close();
-    super.dispose();
-  }
 }
 
 class _PosePainter extends CustomPainter {
-  _PosePainter({required this.pose, required this.imageSize, required this.flipHorizontal});
+  _PosePainter({
+    required this.pose,
+    required this.imageSize,
+    required this.flipHorizontal,
+    required this.isFormValid,
+  });
 
   final Pose? pose;
   final Size? imageSize;
   final bool flipHorizontal;
+  final bool isFormValid;
 
-  // Essential connections for pushup tracking: shoulders, arms, and face
   static const List<List<PoseLandmarkType>> _essentialConnections = [
-    // Shoulders
     [PoseLandmarkType.leftShoulder, PoseLandmarkType.rightShoulder],
-    // Left arm
     [PoseLandmarkType.leftShoulder, PoseLandmarkType.leftElbow],
     [PoseLandmarkType.leftElbow, PoseLandmarkType.leftWrist],
-    // Right arm
     [PoseLandmarkType.rightShoulder, PoseLandmarkType.rightElbow],
     [PoseLandmarkType.rightElbow, PoseLandmarkType.rightWrist],
-    // Face (nose to shoulders for head positioning)
     [PoseLandmarkType.nose, PoseLandmarkType.leftShoulder],
     [PoseLandmarkType.nose, PoseLandmarkType.rightShoulder],
   ];
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (pose == null || imageSize == null) {
-      // Debug print when we don't have pose or imageSize
-      if (pose == null) {
-        print('[PosePainter] No pose data available');
-      }
-      if (imageSize == null) {
-        print('[PosePainter] No imageSize available');
-      }
-      return;
-    }
+    if (pose == null || imageSize == null) return;
 
-    print('[PosePainter] Canvas size: ${size.width}x${size.height}, Image size: ${imageSize!.width}x${imageSize!.height}');
-
-    // Calculate proper scaling factors to map image coordinates to canvas coordinates
     final double scaleX = size.width / imageSize!.width;
     final double scaleY = size.height / imageSize!.height;
-    
-    print('[PosePainter] Scale factors - X: $scaleX, Y: $scaleY');
 
-    // Use theme colors: dark purple/blue (primaryAccent) and make lines thicker
     final linePaint = Paint()
-      ..color = AppTheme.primaryAccent // Dark cyan/blue theme color
-      ..strokeWidth = 8.0 // Much thicker lines for better visibility
+      ..color = isFormValid ? AppTheme.success : AppTheme.primary
+      ..strokeWidth = 4.0
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
+    final jointPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+
+    final double jointRadius = 6.0;
+
     Offset mapPoint(PoseLandmark lm) {
-      // ML Kit pose coordinates can be in different formats
-      // Let's detect if they're normalized (0-1) or pixel coordinates
       double normalizedX, normalizedY;
-      
-      // Check if coordinates are already normalized (0-1 range)
+
       if (lm.x >= 0 && lm.x <= 1 && lm.y >= 0 && lm.y <= 1) {
-        // Coordinates are normalized
         normalizedX = lm.x;
         normalizedY = lm.y;
       } else {
-        // Coordinates are in pixel format, normalize them
         normalizedX = lm.x / imageSize!.width;
         normalizedY = lm.y / imageSize!.height;
       }
-      
-      // Scale to canvas coordinates
+
       var x = normalizedX * size.width;
       var y = normalizedY * size.height;
-      
-      print('[PosePainter] Raw coords: (${lm.x}, ${lm.y}), Normalized: ($normalizedX, $normalizedY), Canvas: ($x, $y)');
-      
-      // Flip horizontally for front camera
+
       if (flipHorizontal) {
         x = size.width - x;
       }
       return Offset(x, y);
     }
 
-    // Draw only essential connections for pushup tracking: shoulders, arms, and face
-    int drawnLines = 0;
     for (final pair in _essentialConnections) {
       final a = pose!.landmarks[pair.first];
       final b = pose!.landmarks[pair.last];
@@ -519,24 +552,26 @@ class _PosePainter extends CustomPainter {
       final pointA = mapPoint(a);
       final pointB = mapPoint(b);
 
-      // Bounds check - only draw if points are within canvas bounds
-      if (pointA.dx >= 0 && pointA.dx <= size.width &&
-          pointA.dy >= 0 && pointA.dy <= size.height &&
-          pointB.dx >= 0 && pointB.dx <= size.width &&
-          pointB.dy >= 0 && pointB.dy <= size.height) {
+      if (pointA.dx >= 0 &&
+          pointA.dx <= size.width &&
+          pointA.dy >= 0 &&
+          pointA.dy <= size.height &&
+          pointB.dx >= 0 &&
+          pointB.dx <= size.width &&
+          pointB.dy >= 0 &&
+          pointB.dy <= size.height) {
         canvas.drawLine(pointA, pointB, linePaint);
-        drawnLines++;
-      } else {
-        print('[PosePainter] Line skipped - out of bounds: A(${pointA.dx}, ${pointA.dy}), B(${pointB.dx}, ${pointB.dy})');
+        canvas.drawCircle(pointA, jointRadius, jointPaint);
+        canvas.drawCircle(pointB, jointRadius, jointPaint);
       }
     }
-
-    print('[PosePainter] Drew $drawnLines essential lines for pushup tracking');
-    // Removed point drawing for cleaner visualization
   }
 
   @override
   bool shouldRepaint(covariant _PosePainter oldDelegate) {
-    return oldDelegate.pose != pose || oldDelegate.imageSize != imageSize || oldDelegate.flipHorizontal != flipHorizontal;
+    return oldDelegate.pose != pose ||
+        oldDelegate.imageSize != imageSize ||
+        oldDelegate.flipHorizontal != flipHorizontal ||
+        oldDelegate.isFormValid != isFormValid;
   }
 }

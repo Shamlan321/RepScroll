@@ -9,7 +9,7 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   int _dailyLimitMinutes = 1;
-  double _pushupMinutesPerRep = 3.0; // Default: 1 pushup = 3 minutes
+  // double _pushupMinutesPerRep = 2.0; // Constant now
   bool _loading = true;
   TimeOfDay _dailyResetTime = const TimeOfDay(hour: 0, minute: 0);
   bool _pushNotificationsEnabled = true;
@@ -25,7 +25,7 @@ class SettingsProvider extends ChangeNotifier {
   static const String _keyDailyPushupGoal = 'daily_pushup_goal';
 
   int get dailyLimitMinutes => _dailyLimitMinutes;
-  double get pushupMinutesPerRep => _pushupMinutesPerRep;
+  double get pushupMinutesPerRep => 2.0; // Constant
   bool get loading => _loading;
   TimeOfDay get dailyResetTime => _dailyResetTime;
   bool get pushNotificationsEnabled => _pushNotificationsEnabled;
@@ -41,8 +41,8 @@ class SettingsProvider extends ChangeNotifier {
     _dailyLimitMinutes = minutes;
     
     final prefs = await SharedPreferences.getInstance();
-    _pushupMinutesPerRep =
-        prefs.getDouble(_keyPushupMinutesPerRep) ?? 3.0;
+
+    // _pushupMinutesPerRep = 2.0; // Constant
     _dailyResetTime = _parseTimeOfDay(
       prefs.getString(_keyDailyResetTime) ?? '00:00',
     );
@@ -68,12 +68,8 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setPushupMinutesPerRep(double minutes) async {
-    _pushupMinutesPerRep = minutes;
-    notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_keyPushupMinutesPerRep, minutes);
-  }
+  // Deprecated: Exchange rate is now constant
+  // Future<void> setPushupMinutesPerRep(double minutes) async { ... }
 
   Future<void> setDailyResetTime(TimeOfDay time) async {
     _dailyResetTime = time;

@@ -53,4 +53,7 @@ class BlockedAppsService {
 
   /// Get default Instagram package (for backward compatibility)
   static String get defaultInstagramPackage => _defaultInstagramPackage;
+
+  /// Alias for setBlockedApps
+  static Future<void> saveBlockedApps(List<String> packageNames) => setBlockedApps(packageNames);
 }

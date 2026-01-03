@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
-/// Constants used across the FitScroll app.
+/// Constants used across the RepScroll app.
 /// Centralizes string literals, durations, and common UI values.
 class AppConstants {
   AppConstants._();
 
   // App
-  static const String appName = 'FitScroll';
+  static const String appName = 'RepScroll';
 
   // Packages
   static const String instagramPackage = 'com.instagram.android';
@@ -25,7 +25,7 @@ class NotificationConstants {
 
   static const int notificationId = 1;
   static const String channelId = 'fitscroll_monitor';
-  static const String channelName = 'FitScroll Monitor';
+  static const String channelName = 'RepScroll Monitor';
   static const String channelDescription = 'Shows remaining Instagram time';
 }
 

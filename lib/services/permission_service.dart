@@ -1,4 +1,4 @@
-// PermissionService - handles runtime and special permissions required by FitScroll
+// PermissionService - handles runtime and special permissions required by RepScroll
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:usage_stats/usage_stats.dart';
@@ -104,7 +104,7 @@ class PermissionService {
   // Check Accessibility Service permission
   static Future<bool> isAccessibilityGranted() async {
     try {
-      const MethodChannel channel = MethodChannel('com.fitscroll.app/accessibility');
+      const MethodChannel channel = MethodChannel('com.repscroll.fun/accessibility');
       final result = await channel.invokeMethod<bool>('isAccessibilityEnabled');
       return result ?? false;
     } catch (e) {
@@ -116,7 +116,7 @@ class PermissionService {
   // Open Accessibility Settings
   static Future<void> openAccessibilitySettings() async {
     try {
-      const MethodChannel channel = MethodChannel('com.fitscroll.app/accessibility');
+      const MethodChannel channel = MethodChannel('com.repscroll.fun/accessibility');
       await channel.invokeMethod('openAccessibilitySettings');
     } catch (e) {
       print('[PermissionService] Error opening accessibility settings: $e');
@@ -138,4 +138,28 @@ class PermissionService {
       'accessibility': accessibility,
     };
   }
+  // Aliases for backward compatibility
+  static Future<bool> isCameraPermissionGranted() async {
+    final status = await Permission.camera.status;
+    return status.isGranted;
+  }
+
+  static Future<bool> isOverlayPermissionGranted() => isOverlayGranted();
+  
+  static Future<bool> isUsagePermissionGranted() => isUsageAccessGranted();
+  
+  static Future<bool> isNotificationPermissionGranted() async {
+    final status = await Permission.notification.status;
+    return status.isGranted || status.isLimited;
+  }
+
+  static Future<bool> requestCameraPermission() => requestCamera();
+  
+  static Future<bool> requestOverlayPermission() => requestOverlay();
+  
+  static Future<void> requestUsagePermission() => openUsageAccessSettings();
+  
+  static Future<bool> requestNotificationPermission() => requestNotification();
+
+  static Future<void> requestAccessibilityPermission() => openAccessibilitySettings();
 }

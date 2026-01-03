@@ -116,6 +116,44 @@ class StatsService {
     return prefs.getInt(_keyDailyTimeUsed) ?? 0;
   }
 
+  // --- Baseline & Time Saved ------------------------------------------------
+
+  static const String _keyBaselineUsageHours = 'baseline_usage_hours';
+
+  static Future<void> setBaselineUsage(int hours) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_keyBaselineUsageHours, hours);
+  }
+
+  static Future<int> getBaselineUsage() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_keyBaselineUsageHours) ?? 5; // Default 5 hours
+  }
+
+  static const String _keyInstallationDate = 'installation_date';
+
+  static Future<DateTime> getInstallationDate() async {
+    final prefs = await SharedPreferences.getInstance();
+    final dateStr = prefs.getString(_keyInstallationDate);
+    if (dateStr == null) {
+      // First access, set as installation date
+      final now = DateHelpers.nowLocal();
+      await prefs.setString(_keyInstallationDate, now.toIso8601String());
+      return now;
+    }
+    return DateTime.parse(dateStr);
+  }
+
+  static Future<int> getTodayTimeSaved() async {
+    final baselineHours = await getBaselineUsage();
+    final usedMinutes = await getTodayTimeUsed();
+    final baselineMinutes = baselineHours * 60;
+    
+    // Saved = Baseline - Used
+    // (If used > baseline, saved is 0 or negative? Let's cap at calculate value)
+    return baselineMinutes - usedMinutes;
+  }
+
   static Future<void> addPushups(int count) async {
     if (count <= 0) return;
     final prefs = await SharedPreferences.getInstance();
@@ -157,23 +195,28 @@ class StatsService {
     await prefs.setInt(_keyLifetimeTimeEarned, lifetime + minutes);
   }
 
-  /// Adds used time in seconds (converted to minutes).
+  static const String _keyDailyTimeUsedSeconds = 'daily_time_used_seconds';
+
+  /// Adds used time in seconds.
   static Future<void> addTimeUsed(int seconds) async {
     if (seconds <= 0) return;
     final prefs = await SharedPreferences.getInstance();
     await _ensureDailyCounters(prefs);
 
-    final minutesUsed = (seconds / 60).floor();
-    if (minutesUsed <= 0) return;
-
-    final current = prefs.getInt(_keyDailyTimeUsed) ?? 0;
-    await prefs.setInt(_keyDailyTimeUsed, current + minutesUsed);
+    // Store seconds for accuracy (since updates come in 1s increments)
+    final currentSeconds = prefs.getInt(_keyDailyTimeUsedSeconds) ?? 0;
+    final newSeconds = currentSeconds + seconds;
+    await prefs.setInt(_keyDailyTimeUsedSeconds, newSeconds);
+    
+    // Update legacy minutes key for compatibility/readability
+    final minutesUsed = (newSeconds / 60).floor();
+    await prefs.setInt(_keyDailyTimeUsed, minutesUsed);
 
     final dayKey = prefs.getString(_keyLastStatsDate)!;
     await _updateHistoryForDate(
       prefs,
       dayKey,
-      timeUsedDelta: minutesUsed,
+      timeUsedSecondsDelta: seconds,
     );
   }
 
@@ -320,6 +363,7 @@ class StatsService {
     await prefs.setInt(_keyDailyPushups, 0);
     await prefs.setInt(_keyDailyTimeEarned, 0);
     await prefs.setInt(_keyDailyTimeUsed, 0);
+    await prefs.setInt(_keyDailyTimeUsedSeconds, 0); // Reset seconds
     await prefs.setString(_keyLastStatsDate, currentDayKey);
 
     await _ensureHistoryEntryExists(prefs, currentDayKey);
@@ -374,6 +418,7 @@ class StatsService {
     int pushupsDelta = 0,
     int timeEarnedDelta = 0,
     int timeUsedDelta = 0,
+    int timeUsedSecondsDelta = 0, // New parameter
   }) async {
     final history = await _loadHistory(prefs);
     final entry = history[dayKey] ??
@@ -383,13 +428,31 @@ class StatsService {
         (entry['pushups'] as int? ?? 0) + pushupsDelta;
     final updatedTimeEarned =
         (entry['timeEarned'] as int? ?? 0) + timeEarnedDelta;
-    final updatedTimeUsed =
-        (entry['timeUsed'] as int? ?? 0) + timeUsedDelta;
+    
+    // Handle time used: prefer secondsDelta if provided, but support legacy Minute delta
+    // Note: History currently stores minutes. We might want to store seconds in history too, 
+    // but for now let's just add minutes derived from seconds.
+    // actually, to be accurate we should probably look at the daily accumulator. 
+    // But since history is just "daily stats", storing minutes is fine.
+    // If we receive seconds, we should ideally accumulate them.
+    // However, _updateHistoryForDate is called every second. 
+    // Converting 1s to 0m means history never updates. 
+    // We need to fetch the *Daily Total Seconds*, convert to minutes, and SET that as the history value.
+    
+    int newTimeUsed = (entry['timeUsed'] as int? ?? 0) + timeUsedDelta;
+    
+    if (timeUsedSecondsDelta > 0) {
+       // Only use the daily total if we are updating the current day (which we usually are)
+       // Otherwise we lose precision. 
+       // For simplicity/robustness: Just use the value from _keyDailyTimeUsedSeconds / 60
+       final dailySeconds = prefs.getInt(_keyDailyTimeUsedSeconds) ?? 0;
+       newTimeUsed = (dailySeconds / 60).floor(); 
+    }
 
     history[dayKey] = {
       'pushups': updatedPushups < 0 ? 0 : updatedPushups,
       'timeEarned': updatedTimeEarned < 0 ? 0 : updatedTimeEarned,
-      'timeUsed': updatedTimeUsed < 0 ? 0 : updatedTimeUsed,
+      'timeUsed': newTimeUsed < 0 ? 0 : newTimeUsed,
     };
 
     _pruneHistory(history);

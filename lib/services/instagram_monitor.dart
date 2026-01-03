@@ -7,33 +7,6 @@ import 'time_bank_manager.dart';
 
 /// InstagramMonitor - Uses Accessibility Service for real-time Instagram detection
 /// and deducts time per second when active, updating the persistent notification.
-///
-/// Based on DigiPaws implementation pattern:
-/// - Uses AccessibilityService for event-driven app detection (no polling needed)
-/// - More reliable than UsageStats polling
-/// - Works even when app is backgrounded
-/// - Immediate detection of app switches
-class InstagramMonitor {
-
-  static Timer? _timer;
-  static bool _running = false;
-  static bool _isForegroundService = false;
-  static bool _isInstagramActive = false; // Current state from accessibility events
-  static bool _overlayShown = false;
-  
-  // Method channels
-  static const MethodChannel _overlayChannel = MethodChannel('com.fitscroll.app/overlay');
-  static const MethodChannel _accessibilityChannel = MethodChannel('com.fitscroll.app/accessibility');
-
-  /// Start monitoring using Accessibility Service. Safe to call multiple times.
-  static Future<void> start({Duration interval = const Duration(seconds: 1)}) async {
-    if (_running) return;
-    _running = true;
-
-    // Start foreground service for background operation
-    await _startForegroundService();
-
-    // Set up accessibility event listener
     _setupAccessibilityListener();
 
     // Listen to time balance changes to hide overlay when time is earned

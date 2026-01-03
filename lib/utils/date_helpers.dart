@@ -41,6 +41,9 @@ class DateHelpers {
     return a.year == b.year && a.month == b.month && a.day == b.day;
   }
 
+  /// Returns true if the given date is today (local time).
+  static bool isToday(DateTime dt) => isSameDay(dt, nowLocal());
+
   /// Parses a HH:mm string into hour/minute components.
   /// Returns [defaultHour, defaultMinute] if parsing fails.
   static List<int> parseHourMinute(String? value,

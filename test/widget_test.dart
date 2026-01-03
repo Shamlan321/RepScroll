@@ -9,11 +9,11 @@ void main() {
       // Test that we can initialize the main app
       await tester.pumpWidget(const MaterialApp(
         home: Scaffold(
-          body: Center(child: Text('FitScroll')),
+          body: Center(child: Text('RepScroll')),
         ),
       ));
       
-      expect(find.text('FitScroll'), findsOneWidget);
+      expect(find.text('RepScroll'), findsOneWidget);
     });
 
     testWidgets('Test time display formatting', (WidgetTester tester) async {

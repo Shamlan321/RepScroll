@@ -1,0 +1,7 @@
+{
+  "name": "RepScroll",
+  "description": "Earn your screen time through exercise. AI-powered pushup tracker to unlock your favorite apps.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}

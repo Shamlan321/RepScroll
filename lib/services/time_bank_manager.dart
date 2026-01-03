@@ -19,6 +19,15 @@ class TimeBankManager {
   // Initialize and check if daily reset is needed
   static Future<void> initialize() async {
     await _checkDailyReset();
+    await refreshBalance();
+  }
+
+  // Force refresh of balance from disk and emit to stream
+  static Future<void> refreshBalance() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final seconds = prefs.getInt(_keyBalanceSeconds) ?? 0;
+    _balanceController.add(seconds);
   }
 
   // Get current balance in seconds
@@ -31,6 +40,14 @@ class TimeBankManager {
   static Future<int> getBalanceMinutes() async {
     final seconds = await getBalanceSeconds();
     return (seconds / 60).floor();
+  }
+
+  // Set specific balance (used during onboarding)
+  static Future<void> setBalanceMinutes(int minutes) async {
+    final prefs = await SharedPreferences.getInstance();
+    final seconds = minutes * 60;
+    await prefs.setInt(_keyBalanceSeconds, seconds);
+    _balanceController.add(seconds);
   }
 
   // Add time from pushups
@@ -57,6 +74,25 @@ class TimeBankManager {
     await StatsService.recordPushupSession(pushupCount, minutesInt);
   }
 
+  // Update balance from native side (source of truth)
+  // Update balance from native side (source of truth)
+  static Future<void> updateBalanceFromNative(int seconds) async {
+    final prefs = await SharedPreferences.getInstance();
+    
+    // Calculate used time
+    final oldSeconds = prefs.getInt(_keyBalanceSeconds) ?? seconds;
+    if (seconds < oldSeconds) {
+       final diff = oldSeconds - seconds;
+       // Only count realistic usage jumps (e.g. < 60s at a time to filter resets)
+       if (diff > 0 && diff < 300) {
+           await StatsService.addTimeUsed(diff);
+       }
+    }
+    
+    await prefs.setInt(_keyBalanceSeconds, seconds);
+    _balanceController.add(seconds);
+  }
+
   // Deduct one second (called every second during Instagram usage)
   static Future<bool> deductSecond() async {
     final prefs = await SharedPreferences.getInstance();
@@ -79,7 +115,7 @@ class TimeBankManager {
   // Get daily limit setting
   static Future<int> getDailyLimitMinutes() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_keyDailyLimit) ?? 1; // Default 1 minute
+    return prefs.getInt(_keyDailyLimit) ?? 30; // Default 30 minutes
   }
 
   // Set daily limit
@@ -91,7 +127,8 @@ class TimeBankManager {
   // Get pushup conversion rate (minutes per pushup)
   static Future<double> getPushupMinutesPerRep() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getDouble(_keyPushupMinutesPerRep) ?? 3.0; // Default: 1 pushup = 3 minutes
+    // return prefs.getDouble(_keyPushupMinutesPerRep) ?? 3.0; // Default: 1 pushup = 3 minutes
+    return 2.0; // Constant: 1 pushup = 2 minutes
   }
 
   // Set pushup conversion rate (minutes per pushup)
@@ -106,20 +143,29 @@ class TimeBankManager {
     return (pushups * conversionRate).round();
   }
 
-  // Reset to daily limit (called at midnight or on first launch of day)
+  // Reset/Add daily allowance (called at midnight or on first launch of day)
   static Future<void> resetToDailyLimit({DateTime? resetDateTime}) async {
     final prefs = await SharedPreferences.getInstance();
-    final dailyLimit = await getDailyLimitMinutes();
-    final seconds = dailyLimit * 60;
-    await prefs.setInt(_keyBalanceSeconds, seconds);
+    
+    // User requested specifically to "only add 30 mins"
+    // We ignore the _keyDailyLimit derived from onboarding (which might be hours)
+    // and strictly grant 30 minutes daily allowance.
+    const int dailyAllowanceMinutes = 30;
+    final int secondsToAdd = dailyAllowanceMinutes * 60;
+    
+    final currentSeconds = prefs.getInt(_keyBalanceSeconds) ?? 0;
+    final newBalance = currentSeconds + secondsToAdd;
+    
+    await prefs.setInt(_keyBalanceSeconds, newBalance);
+    
     final resetMoment = resetDateTime ?? DateHelpers.nowLocal();
     await prefs.setString(
       _keyLastResetDate,
       DateHelpers.yyyymmdd(resetMoment),
     );
-    _balanceController.add(seconds);
+    _balanceController.add(newBalance);
     // ignore: avoid_print
-    print('[TimeBank] Reset to daily limit: $dailyLimit minutes');
+    print('[TimeBank] Added daily allowance: $dailyAllowanceMinutes minutes. New balance: ${newBalance / 60} mins');
   }
 
   // Check if daily reset is needed

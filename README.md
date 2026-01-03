@@ -1,8 +1,8 @@
-# FitScroll - Fitness-Gated Social Media App
+# RepScroll - Fitness-Gated Social Media App
 
 ## Overview
 
-FitScroll is a gamified screen time management application that transforms Instagram usage into a fitness-positive activity. Users must perform pushups to earn screen time, creating a direct "exercise for entertainment" exchange.
+RepScroll is a gamified screen time management application that transforms Instagram usage into a fitness-positive activity. Users must perform pushups to earn screen time, creating a direct "exercise for entertainment" exchange.
 
 ## Architecture
 
@@ -111,4 +111,4 @@ FitScroll is a gamified screen time management application that transforms Insta
 - Android-only with iOS compatibility considerations
 - Local storage only (cloud sync could be added)
 
-This analysis completes the systematic review of the FitScroll app architecture and functionality initiated through the provided task context.
+This analysis completes the systematic review of the RepScroll app architecture and functionality initiated through the provided task context.

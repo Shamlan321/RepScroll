@@ -1,5 +1,5 @@
 name: flutter_application_1
-description: "FitScroll - Fitness-gated social media app MVP"
+description: "RepScroll - Fitness-gated social media app MVP"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -62,10 +62,7 @@ dependencies:
   fl_chart: ^0.68.0
 
   # Push-up counter (ML Kit based) from GitHub
-  pushupcount:
-    git:
-      url: https://github.com/Princeish07/PushUpCounter
-      ref: master
+  pushupcount: ^0.0.6
  
 dev_dependencies:
   flutter_test:
@@ -73,15 +70,27 @@ dev_dependencies:
  
   # Lints
   flutter_lints: ^3.0.2
+  flutter_launcher_icons: ^0.14.4
  
 # Flutter-specific section
 flutter:
   uses-material-design: true
-  # assets:
-  #   - assets/images/
+  assets:
+    - assets/images/
   # fonts:
   #   - family: Roboto
   #     fonts:
   #       - asset: assets/fonts/Roboto-Regular.ttf
   #       - asset: assets/fonts/Roboto-Bold.ttf
   #         weight: 700
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/images/RepScroll_logo.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#0A0A0A"
+  adaptive_icon_foreground: "assets/images/RepScroll_logo.png"
+  remove_alpha_ios: true
+  notification_icon: "notification_icon"
+

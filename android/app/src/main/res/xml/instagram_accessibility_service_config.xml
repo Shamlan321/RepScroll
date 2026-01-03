@@ -7,5 +7,5 @@
     android:description="@string/accessibility_service_description"
     android:label="RepScroll App Monitor"
     android:notificationTimeout="100"
-    android:settingsActivity="com.fitscroll.app.MainActivity" />
+    android:settingsActivity="com.repscroll.fun.MainActivity" />
 

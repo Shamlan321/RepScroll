@@ -6,41 +6,49 @@ import 'notification_service.dart';
 import 'time_bank_manager.dart';
 import 'blocked_apps_service.dart';
 
-/// AppUsageMonitor - Uses Accessibility Service for real-time blocked app detection
-/// and deducts time per second when any blocked app is active, updating the persistent notification.
-///
-/// Based on DigiPaws implementation pattern:
-/// - Uses AccessibilityService for event-driven app detection (no polling needed)
-/// - More reliable than UsageStats polling
-/// - Works even when app is backgrounded
-/// - Immediate detection of app switches
-/// - Supports multiple blocked apps with shared time bank
+/// AppUsageMonitor - Uses Accessibility Service for real-time app detection
+/// and deducts time per second when active, updating the persistent notification.
 class AppUsageMonitor {
+  static const MethodChannel _accessibilityChannel = MethodChannel('com.repscroll.fun/accessibility');
+  static const MethodChannel _overlayChannel = MethodChannel('com.repscroll.fun/overlay');
+  
   static Timer? _timer;
   static bool _running = false;
-  static bool _isForegroundService = false;
-  static String? _currentBlockedApp; // Package name of currently active blocked app
-  static bool _isBlockedAppActive = false; // Whether any blocked app is currently active
+  static bool _isBlockedAppActive = false; // This now represents "any blocked app is active"
   static bool _overlayShown = false;
-  static bool _exerciseScreenActive = false; // Whether exercise screen is currently active
-  
-  // Method channels
-  static const MethodChannel _overlayChannel = MethodChannel('com.fitscroll.app/overlay');
-  static const MethodChannel _accessibilityChannel = MethodChannel('com.fitscroll.app/accessibility');
+  static bool _isForegroundService = false;
+  static bool _exerciseScreenActive = false;
 
-  /// Start monitoring using Accessibility Service. Safe to call multiple times.
+  /// Set whether the exercise screen is active.
+  /// When active, we might want to suppress the overlay or handle it differently.
+  static void setExerciseScreenActive(bool active) {
+    _exerciseScreenActive = active;
+    print('[AppUsageMonitor] Exercise screen active: $active');
+  }
+
+  /// Refresh the list of blocked apps (communicates with native side if needed)
+  static Future<void> refreshBlockedApps() async {
+    try {
+      final apps = await BlockedAppsService.getBlockedApps();
+      await _accessibilityChannel.invokeMethod('updateBlockedApps', apps);
+      print('[AppUsageMonitor] Updated native blocked apps list: $apps');
+    } catch (e) {
+      print('[AppUsageMonitor] Error refreshing blocked apps: $e');
+    }
+  }
+
+  /// Start periodic monitoring. Safe to call multiple times.
   static Future<void> start({Duration interval = const Duration(seconds: 1)}) async {
     if (_running) return;
     _running = true;
 
-    // Load blocked apps and update native service
-    await _updateBlockedAppsInNative();
-
-    // Start foreground service for background operation
+    // Start foreground service for background monitoring
     await _startForegroundService();
 
-    // Set up accessibility event listener
     _setupAccessibilityListener();
+    
+    // Sync blocked apps list with native side
+    await refreshBlockedApps();
 
     // Listen to time balance changes to hide overlay when time is earned
     TimeBankManager.balanceStream.listen((seconds) {
@@ -50,56 +58,64 @@ class AppUsageMonitor {
     });
 
     // Start timer for periodic time deduction and notification updates
+    // This timer runs every second to deduct time when a blocked app is active
     await _tick(); // Initial tick
     _timer = Timer.periodic(interval, (_) => _tick());
     
+    // ignore: avoid_print
     print('[AppUsageMonitor] started with Accessibility Service (interval=${interval.inSeconds}s)');
-  }
-
-  /// Update blocked apps list in native accessibility service
-  static Future<void> _updateBlockedAppsInNative() async {
-    try {
-      final blockedApps = await BlockedAppsService.getBlockedApps();
-      await _accessibilityChannel.invokeMethod('updateBlockedApps', blockedApps);
-      print('[AppUsageMonitor] Updated native service with blocked apps: $blockedApps');
-    } catch (e) {
-      print('[AppUsageMonitor] Error updating blocked apps in native: $e');
-    }
-  }
-
-  /// Refresh blocked apps list (call when user changes settings)
-  static Future<void> refreshBlockedApps() async {
-    await _updateBlockedAppsInNative();
   }
   
   /// Set up listener for accessibility events
+  /// This should be called whenever the app starts or restarts to ensure
+  /// the method channel handler is registered even if Flutter was killed
   static void _setupAccessibilityListener() {
+    // Remove any existing handler first to avoid duplicates
     _accessibilityChannel.setMethodCallHandler(null);
     
     _accessibilityChannel.setMethodCallHandler((call) async {
       if (call.method == 'onAppSwitch') {
         final data = call.arguments as Map<dynamic, dynamic>;
         final packageName = data['packageName'] as String? ?? '';
-        final isBlocked = data['isBlocked'] as bool? ?? false;
+        final isBlockedApp = data['isBlocked'] as bool? ?? false; 
         
-        print('[AppUsageMonitor] Accessibility event: package=$packageName, isBlocked=$isBlocked');
+        print('[AppUsageMonitor] Accessibility event: package=$packageName, isBlocked=$isBlockedApp');
         
         // Update state immediately based on accessibility event
-        _isBlockedAppActive = isBlocked;
-        _currentBlockedApp = isBlocked ? packageName : null;
+        _isBlockedAppActive = isBlockedApp;
         
-        // If a blocked app just opened and time is 0, show overlay immediately
-        if (isBlocked) {
+        // If blocked app just opened and time is 0, show overlay immediately
+        if (isBlockedApp) {
           final seconds = await TimeBankManager.getBalanceSeconds();
-          if (seconds <= 0 && !_overlayShown) {
-            print('[AppUsageMonitor] Blocked app ($packageName) opened with 0 time! Showing overlay immediately.');
-            await _showTimeUpOverlay(packageName);
+          if (seconds <= 0 && !_overlayShown && !_exerciseScreenActive) {
+            print('[AppUsageMonitor] Blocked app opened with 0 time! Showing overlay immediately.');
+            await _showTimeUpOverlay();
           }
         } else {
           // Blocked app closed or another app opened - hide overlay
           if (_overlayShown) {
             await _hideTimeUpOverlay();
           }
+        }
+      } else if (call.method == 'onTimeUpdate') {
+        final int seconds = call.arguments as int;
+        
+        // Sync with TimeBankManager
+        await TimeBankManager.updateBalanceFromNative(seconds);
+        
+        // Notify listeners to update UI
+        if (_running) {
+           Future.microtask(() {
+             // Update notification
+             final minutesRemaining = seconds ~/ 60;
+             final secondsRemaining = seconds % 60;
+             
+             NotificationService.updateNotification(
+                minutesRemaining: minutesRemaining,
+                secondsRemaining: secondsRemaining,
+                instagramActive: _isBlockedAppActive,
+             );
+           });
         }
       }
     });
@@ -113,8 +129,10 @@ class AppUsageMonitor {
     _timer = null;
     _running = false;
     
+    // Stop foreground service
     await _stopForegroundService();
     
+    // ignore: avoid_print
     print('[AppUsageMonitor] stopped');
   }
 
@@ -123,10 +141,11 @@ class AppUsageMonitor {
     if (_isForegroundService) return;
     
     try {
+      // Use the static methods from FlutterForegroundTask
       await FlutterForegroundTask.startService(
         notificationTitle: 'RepScroll Monitoring',
         notificationText: 'Tracking app usage in background',
-        callback: null,
+        callback: null, // Not needed - accessibility service handles detection
       );
       
       _isForegroundService = true;
@@ -152,62 +171,48 @@ class AppUsageMonitor {
   static bool get isRunning => _running;
 
   /// Periodic tick for time deduction and notification updates
+  /// Uses _isBlockedAppActive state from accessibility events (no polling needed)
   static Future<void> _tick() async {
     try {
+      // 1. Sync time balance from shared prefs (native is source of truth)
       int seconds = await TimeBankManager.getBalanceSeconds();
-      final int prevSeconds = seconds;
+
+      // 2. Poll native side to ensure we didn't miss an event
+      try {
+        final bool? nativeBlocked = await _accessibilityChannel.invokeMethod<bool>('isBlockedAppActive');
+        if (nativeBlocked != null) {
+          _isBlockedAppActive = nativeBlocked;
+        }
+      } catch (e) {
+        print('[AppUsageMonitor] Error polling blocked status: $e');
+      }
 
       final blockedAppActive = _isBlockedAppActive;
 
-      if (blockedAppActive) {
-        if (seconds <= 0) {
-          print('[AppUsageMonitor] Blocked app active with 0 time! Showing overlay.');
-          if (!_overlayShown) {
-            await _showTimeUpOverlay(_currentBlockedApp ?? 'unknown');
-          }
-        } else {
-          final deducted = await TimeBankManager.deductSecond();
-          if (!deducted) {
-            print('[AppUsageMonitor] Time ran out! Showing overlay.');
-            await _showTimeUpOverlay(_currentBlockedApp ?? 'unknown');
-            await _closeBlockedApp();
-          }
-        }
-        seconds = await TimeBankManager.getBalanceSeconds();
-      } else {
-        // Only hide overlay if exercise screen is not active
-        // Exercise screen should not trigger overlay hide logic
-        if (_overlayShown && !_exerciseScreenActive) {
-          await _hideTimeUpOverlay();
-        }
-      }
-
-      print('[AppUsageMonitor] tick: active=$blockedAppActive, app=${_currentBlockedApp ?? "none"}, seconds=$seconds (prev=$prevSeconds)');
-
+      // 3. Update Notification
       final minutesRemaining = seconds ~/ 60;
       final secondsRemaining = seconds % 60;
 
       await NotificationService.updateNotification(
         minutesRemaining: minutesRemaining,
         secondsRemaining: secondsRemaining,
-        blockedAppActive: blockedAppActive,
-        currentAppName: _currentBlockedApp,
+        instagramActive: blockedAppActive,
       );
+      
+      // 4. Check for daily reset periodically
+      await TimeBankManager.ensureDailyReset();
+      
+      print('[AppUsageMonitor] tick: active=$blockedAppActive, seconds=$seconds');
+      
     } catch (e) {
       print('[AppUsageMonitor] tick error: $e');
     }
   }
 
   /// Show time's up overlay
-  static Future<void> _showTimeUpOverlay(String packageName) async {
-    if (_overlayShown) {
-      print('[AppUsageMonitor] Overlay already shown, skipping');
-      return;
-    }
-
+  static Future<void> _showTimeUpOverlay() async {
     try {
-      print('[AppUsageMonitor] Attempting to show overlay for $packageName...');
-      final result = await _overlayChannel.invokeMethod('showOverlay', {'packageName': packageName});
+      final bool? result = await _overlayChannel.invokeMethod('showOverlay');
       if (result == true) {
         print('[AppUsageMonitor] Native overlay shown successfully');
         _overlayShown = true;
@@ -236,25 +241,21 @@ class AppUsageMonitor {
   /// Close blocked app if possible
   static Future<void> _closeBlockedApp() async {
     try {
+      // Note: On Android, we can't directly close other apps without special permissions
+      // But we can try to bring our app to the foreground and show the overlay
       print('[AppUsageMonitor] Attempting to close blocked app...');
-      await _showTimeUpOverlay(_currentBlockedApp ?? 'unknown');
+      
+      // This will show our overlay on top of the blocked app
+      await _showTimeUpOverlay();
+      
+      // Additional attempt to minimize blocked app by showing recent apps
+      // This is a workaround since we can't directly close other apps
       if (Platform.isAndroid) {
-        print('[AppUsageMonitor] Overlay should now block app access');
+        // The overlay should block interaction effectively
+        print('[AppUsageMonitor] Overlay should now block access');
       }
     } catch (e) {
       print('[AppUsageMonitor] Error closing blocked app: $e');
     }
   }
-
-  // Backward compatibility alias
-  static Future<void> startMonitoring() async {
-    await start();
-  }
-
-  /// Mark exercise screen as active/inactive
-  static void setExerciseScreenActive(bool isActive) {
-    _exerciseScreenActive = isActive;
-    print('[AppUsageMonitor] Exercise screen active: $_exerciseScreenActive');
-  }
 }
-
