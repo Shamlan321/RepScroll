@@ -22,20 +22,15 @@ class WeeklyBarChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (isLoading) {
-      return SizedBox(
-        height: height,
-        child: const Center(child: CircularProgressIndicator()),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
 
+
     if (stats.isEmpty) {
-      return SizedBox(
-        height: height,
-        child: Center(
-          child: Text(
-            'No activity yet',
-            style: AppTheme.bodyMedium.copyWith(color: AppTheme.textDim),
-          ),
+      return Center(
+        child: Text(
+          'No activity yet',
+          style: AppTheme.bodyMedium.copyWith(color: AppTheme.textDim),
         ),
       );
     }
@@ -51,12 +46,10 @@ class WeeklyBarChart extends StatelessWidget {
     if (maxY == 0) maxY = 10;
     maxY *= 1.2; // Add 20% breathing room
 
-    return SizedBox(
-      height: height,
-      child: BarChart(
-        BarChartData(
-          alignment: BarChartAlignment.spaceAround,
-          maxY: maxY,
+    return BarChart(
+      BarChartData(
+        alignment: BarChartAlignment.spaceAround,
+        maxY: maxY,
           barTouchData: BarTouchData(
             enabled: true,
             touchTooltipData: BarTouchTooltipData(
@@ -156,7 +149,6 @@ class WeeklyBarChart extends StatelessWidget {
         ),
         swapAnimationDuration: const Duration(milliseconds: 400),
         swapAnimationCurve: Curves.easeOutCubic,
-      ),
     );
   }
 }

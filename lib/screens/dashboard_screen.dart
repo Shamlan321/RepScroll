@@ -13,7 +13,6 @@ import '../services/installed_apps_service.dart';
 import '../models/stats_models.dart';
 import 'exercise_screen.dart';
 import 'settings_screen.dart';
-import '../widgets/expandable_stats_card.dart';
 import '../widgets/app_icon.dart';
 import '../utils/smooth_page_route.dart';
 
@@ -83,34 +82,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     
     try {
       final lifetimePushups = await StatsService.getLifetimePushups();
-      final todaySavedMinutes = await StatsService.getTodayTimeSaved(); // Updated calculation
-      
-      // Get 7 days of stats. StatsService now returns them in chronological order (Oldest -> Newest)
-      // by convention from our implementation plan (or we fix it in service).
-      // Assuming getDailyStats returns [Today, Yesterday...] (Descending) based on previous analysis.
-      // If we want [Oldest...Today], we need to reverse it.
-      // Wait, user complained "next day is Thursday then Wednesday".
-      // This implies it WAS drawing Right-to-Left or data was Descending.
-      // Charts usually draw index 0 at Left.
-      // If data is [Today, Yesterday, ...], then Index 0 (Left) is Today.
-      // We want Today at Right. So we DO need to reverse it to [..., Yesterday, Today].
-      // So existing code `weeklyStats.reversed.toList()` WAS trying to fix this.
-      // If user sees reverse order, maybe `getDailyStats` is ALREADY chronological?
+      final todaySavedMinutes = await StatsService.getTodayTimeSaved();
       final rawStats = await StatsService.getDailyStats(days: 7);
-      
-      // Let's check StatsService implementation of getDailyStats:
-      // it iterates i from days-1 down to 0.
-      // i=6 (oldest), i=0 (today).
-      // it adds to list. So list is [Oldest, ..., Today].
-      // So checking previous code: `_weeklyStats = weeklyStats.reversed.toList();`
-      // This made it [Today, ..., Oldest]! which is why graph was backwards (Today at Left).
-      // FIX: Do NOT reverse it.
       
       if (mounted) {
         setState(() {
           _totalReps = lifetimePushups;
           _savedTimeHours = todaySavedMinutes / 60.0;
-          _weeklyStats = rawStats; // Use chronological order
+          _weeklyStats = rawStats;
           _isLoadingStats = false;
         });
       }
@@ -122,20 +101,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Determine safe height
+    final safePadding = MediaQuery.of(context).padding;
+    // We basically want to fill the screen
     return Scaffold(
       backgroundColor: AppTheme.background,
       body: Stack(
         children: [
-          // Background Gradient
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: MediaQuery.of(context).size.height * 0.5,
-            child: Container(
+          // Background Gradient (Darker)
+          Positioned.fill(
+             child: Container(
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [Color(0xFF1E1B4B), Color(0xFF020617)], // Indigo-950 to Slate-950
+                  colors: [Color(0xFF0F172A), Color(0xFF020617)], 
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                 ),
@@ -143,244 +121,331 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
 
+          // Main Content
           SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 100),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Header
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        FutureBuilder<int>(
-                          future: StatsService.getCurrentStreak(),
-                          initialData: 0,
-                          builder: (context, snapshot) {
-                            final streak = snapshot.data ?? 0;
-                            return Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: AppTheme.accent.withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: AppTheme.accent.withOpacity(0.2)),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.bolt, color: AppTheme.accent, size: 16),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '$streak Day Streak',
-                                    style: AppTheme.labelLarge.copyWith(color: const Color(0xFFFB923C)), // Orange-400
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                        GestureDetector(
-                          onTap: () async {
-                            await Navigator.push(
-                              context,
-                              SmoothPageRoute(page: const SettingsScreen()),
-                            );
-                            // Refresh logic when returning from settings
-                            _loadData(); 
-                          },
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: AppTheme.surfaceHighlight.withOpacity(0.5),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white.withOpacity(0.1)),
-                            ),
-                            child: const Icon(Icons.settings, color: AppTheme.textSecondary, size: 20),
-                          ),
-                        ),
-                      ],
-                    ),
+                   // 1. Header (Fixed Height)
+                  const SizedBox(height: 80), // Increased top spacing
+                  _buildHeader(),
+                  
+                  // 2. Timer & Action (Flexible - Increased dominance)
+                  Expanded(
+                    flex: 4, 
+                    child: _buildTimeBankSection(),
                   ),
 
-                  // Main Stats Card
+                  // 3. Compact Stats (Fixed/Flexible)
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: GlassContainer(
-                      width: double.infinity,
-                      child: Column(
-                        children: [
-                          Text(
-                            'AVAILABLE SCREEN TIME',
-                            style: AppTheme.labelLarge.copyWith(color: AppTheme.textSecondary),
-                          ),
-                          const SizedBox(height: 16),
-                          StreamBuilder<int>(
-                            stream: TimeBankManager.balanceStream,
-                            initialData: 0,
-                            builder: (context, snapshot) {
-                              final balance = snapshot.data ?? 0;
-                              final minutes = balance ~/ 60;
-                              final seconds = balance % 60;
-                              return Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  Text(
-                                    '$minutes',
-                                    style: AppTheme.displayLarge.copyWith(fontSize: 64),
-                                  ),
-                                  Text(
-                                    ':',
-                                    style: AppTheme.displayLarge.copyWith(fontSize: 40, color: AppTheme.textDim),
-                                  ),
-                                  Text(
-                                    seconds.toString().padLeft(2, '0'),
-                                    style: AppTheme.displayLarge.copyWith(fontSize: 64),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Minutes remaining',
-                            style: AppTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 32),
-                          NeonButton(
-                            text: 'Earn More Time',
-                            icon: Icons.arrow_forward,
-                            fullWidth: true,
-                            onPressed: () async {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const ExerciseScreen()),
-                              );
-                              _loadData(); // Refresh on return
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 16), // Increased vertical spacing
+                    child: _buildCompactStatsRow(),
                   ),
 
-                  // Stats Card
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-                    child: ExpandableStatsCard(
-                      totalReps: _totalReps,
-                      todayTimeSavedHours: _savedTimeHours,
-                    ),
+                  // 4. Graph (Flexible - Reduced dominance)
+                   Expanded(
+                    flex: 3, // Reduced from 4
+                    child: _buildGraphSection(),
                   ),
+                  
+                  const SizedBox(height: 24), // Increased bottom spacing
 
-                  // Activity Chart
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Container(
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: AppTheme.surface.withOpacity(0.5),
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: AppTheme.surfaceHighlight),
-                      ),
-                      child: Column(
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.bar_chart, color: AppTheme.primary, size: 20),
-                                  const SizedBox(width: 8),
-                                  Text('Activity', style: AppTheme.titleLarge),
-                                ],
-                              ),
-                              Text('Last 7 Days', style: AppTheme.bodyMedium),
-                            ],
-                          ),
-                          const SizedBox(height: 24),
-                          // New Eye-Candy Component
-                          WeeklyBarChart(
-                            stats: _weeklyStats,
-                            isLoading: _isLoadingStats,
-                          ),
-                        ],
-                      ),
-                    ),
+                  // 5. Protected Apps (Fixed small)
+                  SizedBox(
+                    height: 100, 
+                    child: _buildProtectedAppsSection(),
                   ),
-
-                  // Protected Apps
-                  Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Protected Apps', style: AppTheme.titleLarge),
-                        const SizedBox(height: 16),
-                        _isLoadingApps 
-                            ? const Center(child: CircularProgressIndicator())
-                            : SizedBox(
-                                height: 90,
-                                child: _blockedAppIcons.isEmpty
-                                    ? Center(
-                                        child: Text(
-                                          'No apps protected',
-                                          style: AppTheme.bodyMedium.copyWith(color: AppTheme.textDim),
-                                        ),
-                                      )
-                                    : ListView.separated(
-                                        scrollDirection: Axis.horizontal,
-                                        itemCount: _blockedAppIcons.length,
-                                        separatorBuilder: (_, __) => const SizedBox(width: 16),
-                                        itemBuilder: (context, index) {
-                                          final app = _blockedAppIcons[index];
-                                          return Column(
-                                            children: [
-                                              Container(
-                                                width: 64,
-                                                height: 64,
-                                                decoration: BoxDecoration(
-                                                  color: AppTheme.surfaceHighlight,
-                                                  borderRadius: BorderRadius.circular(16),
-                                                  border: Border.all(color: AppTheme.surfaceHighlight),
-                                                ),
-                                                child: ClipRRect(
-                                                  borderRadius: BorderRadius.circular(16),
-                                                  child: AppIcon(
-                                                    packageName: app.packageName,
-                                                    initialIconBytes: app.iconBytes,
-                                                    size: 64,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              SizedBox(
-                                                width: 64,
-                                                child: Text(
-                                                  app.appName,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  textAlign: TextAlign.center,
-                                                  style: AppTheme.labelSmall,
-                                                ),
-                                              ),
-                                            ],
-                                          );
-                                        },
-                                      ),
-                              ),
-                            ],
-                          ),
-                        ),
                 ],
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return SizedBox(
+      height: 50,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          FutureBuilder<int>(
+            future: StatsService.getCurrentStreak(),
+            initialData: 0,
+            builder: (context, snapshot) {
+              final streak = snapshot.data ?? 0;
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppTheme.accent.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: AppTheme.accent.withOpacity(0.2)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.bolt, color: AppTheme.accent, size: 16),
+                    const SizedBox(width: 4),
+                    Text(
+                      '$streak Day Streak',
+                      style: AppTheme.labelLarge.copyWith(color: const Color(0xFFFB923C)),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          GestureDetector(
+            onTap: () async {
+              await Navigator.push(
+                context,
+                SmoothPageRoute(page: const SettingsScreen()),
+              );
+              _loadData(); 
+            },
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceHighlight.withOpacity(0.5),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white.withOpacity(0.1)),
+              ),
+              child: const Icon(Icons.settings, color: AppTheme.textSecondary, size: 20),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTimeBankSection() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(
+          'AVAILABLE SCREEN TIME',
+          style: AppTheme.labelLarge.copyWith(color: AppTheme.textSecondary, letterSpacing: 1.2),
+        ),
+        const SizedBox(height: 4),
+        Expanded(
+          child: StreamBuilder<int>(
+            stream: TimeBankManager.balanceStream,
+            initialData: 0,
+            builder: (context, snapshot) {
+              final balance = snapshot.data ?? 0;
+              final minutes = balance ~/ 60;
+              final seconds = balance % 60;
+              return FittedBox(
+                fit: BoxFit.contain,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      '$minutes',
+                      style: const TextStyle(
+                        fontFamily: 'RobotoMono',
+                        fontSize: 48, // Reduced from 60
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Text(
+                      ':',
+                      style: TextStyle(
+                        fontFamily: 'RobotoMono',
+                        fontSize: 32, // Reduced from 40
+                        fontWeight: FontWeight.w300,
+                        color: Colors.white.withOpacity(0.5),
+                      ),
+                    ),
+                    Text(
+                      seconds.toString().padLeft(2, '0'),
+                      style: const TextStyle(
+                        fontFamily: 'RobotoMono',
+                        fontSize: 48, // Reduced from 60
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        NeonButton(
+          text: 'Earn More Time',
+          icon: Icons.arrow_forward,
+          fullWidth: false, // compact
+          onPressed: () async {
+            await Navigator.push(
+              context,
+              SmoothPageRoute(page: const ExerciseScreen()),
+            );
+            _loadData(); 
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCompactStatsRow() {
+    return Row(
+      children: [
+        Expanded(
+          child: _buildStatItem(
+            label: 'TOTAL REPS',
+            value: '$_totalReps',
+            icon: Icons.fitness_center,
+            color: AppTheme.secondary,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _buildStatItem(
+            label: 'SAVED TODAY',
+            value: '${_savedTimeHours.toStringAsFixed(1)}h',
+            icon: Icons.timer,
+            color: AppTheme.success,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatItem({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppTheme.surface.withOpacity(0.5),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.05)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 2),
+              Text(value, style: const TextStyle(fontSize: 20, color: Colors.white, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          Icon(icon, color: color, size: 20),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGraphSection() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      decoration: BoxDecoration(
+        color: AppTheme.surface.withOpacity(0.3),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppTheme.surfaceHighlight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                const Icon(Icons.bar_chart, color: AppTheme.primary, size: 16),
+                const SizedBox(width: 8),
+                Text('Activity (7 Days)', style: AppTheme.labelLarge.copyWith(color: AppTheme.textSecondary)),
+              ],
+            ),
+          ),
+           Expanded(
+            child: WeeklyBarChart(
+              stats: _weeklyStats,
+              isLoading: _isLoadingStats,
+              barWidth: 12, // slightly thinner for compact view
+              // Height is now handled by parent Expanded
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProtectedAppsSection() {
+    if (_isLoadingApps) return const Center(child: CircularProgressIndicator());
+    
+    if (_blockedAppIcons.isEmpty) {
+      return Center(
+        child: Text(
+          'No apps protected',
+          style: AppTheme.bodyMedium.copyWith(color: AppTheme.textDim),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min, // shrink wrap
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Text('PROTECTED APPS', style: AppTheme.labelSmall.copyWith(color: AppTheme.textSecondary)),
+        ),
+        Expanded(
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _blockedAppIcons.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 16),
+            itemBuilder: (context, index) {
+              final app = _blockedAppIcons[index];
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 50, // Smaller icons
+                    height: 50,
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceHighlight,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppTheme.surfaceHighlight),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: AppIcon(
+                        packageName: app.packageName,
+                        initialIconBytes: app.iconBytes,
+                        size: 50,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    width: 50,
+                    child: Text(
+                      app.appName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: AppTheme.labelSmall.copyWith(fontSize: 9),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
