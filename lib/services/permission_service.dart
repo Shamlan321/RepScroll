@@ -1,8 +1,8 @@
 // PermissionService - handles runtime and special permissions required by RepScroll
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
-import 'package:usage_stats/usage_stats.dart';
-import 'package:flutter/services.dart';
+import 'native_monitor_service.dart';
 
 class PermissionService {
   // Request CAMERA runtime permission
@@ -18,10 +18,11 @@ class PermissionService {
   }
 
   // Check Usage Access (special permission)
+  // Uses the native AppMonitorService check which actually queries data
+  // availability — more reliable than checking the flag alone.
   static Future<bool> isUsageAccessGranted() async {
     try {
-      final granted = await UsageStats.checkUsagePermission();
-      return granted == true;
+      return await NativeMonitorService.checkUsagePermission();
     } catch (_) {
       return false;
     }
@@ -30,8 +31,13 @@ class PermissionService {
   // Open Usage Access settings page
   static Future<void> openUsageAccessSettings() async {
     try {
-      await UsageStats.grantUsagePermission();
-    } catch (_) {}
+      // Direct the user to the Usage Access settings
+      const channel = MethodChannel('com.repscroll.fun/overlay');
+      await channel.invokeMethod('openUsageAccessSettings');
+    } catch (_) {
+      // Fallback: open general app settings
+      await openAppSettings();
+    }
   }
 
   // Check "Display over other apps" permission
@@ -101,41 +107,35 @@ class PermissionService {
     return coreOk && usageOk && overlayOk;
   }
 
-  // Check Accessibility Service permission
+  // DEPRECATED: Accessibility Service no longer needed!
+  // Using UsageStats polling instead
   static Future<bool> isAccessibilityGranted() async {
-    try {
-      const MethodChannel channel = MethodChannel('com.repscroll.fun/accessibility');
-      final result = await channel.invokeMethod<bool>('isAccessibilityEnabled');
-      return result ?? false;
-    } catch (e) {
-      print('[PermissionService] Error checking accessibility: $e');
-      return false;
-    }
+    print('[PermissionService] WARNING: isAccessibilityGranted is deprecated - accessibility service no longer needed!');
+    return false; // Always return false since we don't use it anymore
   }
-
-  // Open Accessibility Settings
+  
   static Future<void> openAccessibilitySettings() async {
-    try {
-      const MethodChannel channel = MethodChannel('com.repscroll.fun/accessibility');
-      await channel.invokeMethod('openAccessibilitySettings');
-    } catch (e) {
-      print('[PermissionService] Error opening accessibility settings: $e');
-    }
+    print('[PermissionService] WARNING: openAccessibilitySettings is deprecated - accessibility service no longer needed!');
+    // Do nothing - we don't need accessibility service anymore
+  }
+  
+  static Future<void> requestAccessibilityPermission() async {
+    print('[PermissionService] WARNING: requestAccessibilityPermission is deprecated - accessibility service no longer needed!');
+    // Do nothing
   }
 
-  // Retrieve a snapshot of all statuses
+  // Retrieve a snapshot of all statuses (NO LONGER NEEDS ACCESSIBILITY)
   static Future<Map<String, bool>> statusSummary() async {
     final cam = await Permission.camera.status;
     final noti = await Permission.notification.status;
     final usage = await isUsageAccessGranted();
     final overlay = await isOverlayGranted();
-    final accessibility = await isAccessibilityGranted();
     return {
       'camera': cam.isGranted,
       'notification': noti.isGranted || noti.isLimited,
       'usage_access': usage,
       'overlay': overlay,
-      'accessibility': accessibility,
+      // Removed: 'accessibility' - no longer needed!
     };
   }
   // Aliases for backward compatibility
@@ -160,6 +160,4 @@ class PermissionService {
   static Future<void> requestUsagePermission() => openUsageAccessSettings();
   
   static Future<bool> requestNotificationPermission() => requestNotification();
-
-  static Future<void> requestAccessibilityPermission() => openAccessibilitySettings();
 }

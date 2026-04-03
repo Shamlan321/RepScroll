@@ -63,7 +63,7 @@ class _AppGridSelectionState extends State<AppGridSelection> {
           apps.add(InstalledApp(
             packageName: pkg,
             appName: pkg.split('.').last,
-            icon: null,
+            iconBytes: null,
           ));
         }
       }

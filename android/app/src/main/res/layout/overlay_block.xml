@@ -2,37 +2,65 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#4A148C"
+    android:background="#EE0A0A1A"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="24dp">
+    android:padding="32dp">
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Time's up!"
-        android:textColor="@android:color/white"
-        android:textSize="32sp"
-        android:textStyle="bold" />
+        android:text="&#x1F512;"
+        android:textSize="64sp"
+        android:layout_marginBottom="16dp" />
 
     <TextView
-        android:id="@+id/time_remaining_textview"
+        android:id="@+id/tvTimeUp"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:text="Do pushups to earn more time."
-        android:textColor="@android:color/white"
-        android:textSize="18sp" />
+        android:text="Time's Up!"
+        android:textColor="#FFFFFF"
+        android:textSize="34sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="8dp" />
+
+    <TextView
+        android:id="@+id/tvAppName"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text=""
+        android:textColor="#B39DDB"
+        android:textSize="20sp"
+        android:layout_marginBottom="16dp" />
+
+    <TextView
+        android:id="@+id/tvMessage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Your screen time has run out.\nDo pushups to earn more scroll time."
+        android:textColor="#CCCCCC"
+        android:textSize="16sp"
+        android:gravity="center"
+        android:lineSpacingMultiplier="1.4"
+        android:layout_marginBottom="40dp" />
 
     <Button
-        android:id="@+id/btn_do_pushups"
+        android:id="@+id/btnDoPushups"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_marginTop="32dp"
-        android:text="Do PushUps"
-        android:textColor="@android:color/white"
+        android:layout_height="60dp"
+        android:text="Do Pushups to Unlock"
+        android:textColor="#FFFFFF"
         android:textSize="16sp"
         android:textStyle="bold"
-        android:background="#7B1FA2" />
+        android:backgroundTint="#6200EE"
+        android:stateListAnimator="@null" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="1 pushup = 2 minutes of scroll time"
+        android:textColor="#888888"
+        android:textSize="13sp"
+        android:layout_marginTop="16dp" />
 
 </LinearLayout>

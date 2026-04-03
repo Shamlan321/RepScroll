@@ -117,6 +117,15 @@ class MainActivity : FlutterActivity() {
                     val isBlocked = InstagramAccessibilityService.isBlockedApp(lastPkg)
                     result.success(isBlocked)
                 }
+                "getAppNameFromPackage" -> {
+                    val packageName = call.argument<String>("packageName")
+                    if (packageName != null) {
+                        val appName = getAppNameFromPackage(packageName)
+                        result.success(appName)
+                    } else {
+                        result.error("INVALID_ARGUMENT", "packageName is required", null)
+                    }
+                }
                 else -> {
                     result.notImplemented()
                 }
@@ -175,9 +184,112 @@ class MainActivity : FlutterActivity() {
                 "checkOverlayPermission" -> {
                     result.success(checkOverlayPermission())
                 }
+                "openUsageAccessSettings" -> {
+                    try {
+                        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        android.util.Log.e("MainActivity", "Error opening usage access settings: ${e.message}")
+                        result.error("SETTINGS_ERROR", e.message, null)
+                    }
+                }
                 else -> {
                     result.notImplemented()
                 }
+            }
+        }
+
+        // ── Native Monitor Service channel ─────────────────────────────────────
+        // Flutter calls these methods to control AppMonitorService.
+        // AppMonitorService calls back via methodChannel.invokeMethod(...)
+        // with: onForegroundAppChanged, onTimeUpdated, onOverlayShown, onOverlayHidden
+        val monitorChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.repscroll.fun/monitor"
+        )
+
+        // Give the native service a reference to this channel so it can
+        // send events back to Flutter from any thread.
+        AppMonitorService.methodChannel = monitorChannel
+
+        monitorChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startMonitor" -> {
+                    val apps = call.argument<List<*>>("blockedApps")
+                        ?.mapNotNull { it as? String } ?: emptyList()
+                    android.util.Log.d("MainActivity", "startMonitor with apps=$apps")
+                    val intent = Intent(this, AppMonitorService::class.java).apply {
+                        action = AppMonitorService.ACTION_START
+                        putStringArrayListExtra(
+                            AppMonitorService.EXTRA_BLOCKED_APPS,
+                            ArrayList(apps)
+                        )
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(intent)
+                    } else {
+                        startService(intent)
+                    }
+                    result.success(true)
+                }
+
+                "stopMonitor" -> {
+                    android.util.Log.d("MainActivity", "stopMonitor called")
+                    val intent = Intent(this, AppMonitorService::class.java).apply {
+                        action = AppMonitorService.ACTION_STOP
+                    }
+                    startService(intent)
+                    result.success(true)
+                }
+
+                "updateBlockedApps" -> {
+                    val apps = call.argument<List<*>>("blockedApps")
+                        ?.mapNotNull { it as? String } ?: emptyList()
+                    android.util.Log.d("MainActivity", "updateBlockedApps: $apps")
+                    val intent = Intent(this, AppMonitorService::class.java).apply {
+                        action = AppMonitorService.ACTION_UPDATE_APPS
+                        putStringArrayListExtra(
+                            AppMonitorService.EXTRA_BLOCKED_APPS,
+                            ArrayList(apps)
+                        )
+                    }
+                    startService(intent)
+                    result.success(true)
+                }
+
+                "hideOverlay" -> {
+                    // Flutter earned time via pushups — tell native to hide overlay
+                    val intent = Intent(this, AppMonitorService::class.java).apply {
+                        action = AppMonitorService.ACTION_HIDE_OVERLAY
+                    }
+                    startService(intent)
+                    result.success(true)
+                }
+
+                "isMonitorRunning" -> {
+                    result.success(AppMonitorService.isRunning)
+                }
+
+                "checkUsagePermission" -> {
+                    val granted = try {
+                        val usm = getSystemService(
+                            android.app.usage.UsageStatsManager::class.java
+                        )
+                        val stats = usm.queryUsageStats(
+                            android.app.usage.UsageStatsManager.INTERVAL_DAILY,
+                            System.currentTimeMillis() - 1000 * 60,
+                            System.currentTimeMillis()
+                        )
+                        stats != null && stats.isNotEmpty()
+                    } catch (e: Exception) {
+                        false
+                    }
+                    result.success(granted)
+                }
+
+                else -> result.notImplemented()
             }
         }
     }

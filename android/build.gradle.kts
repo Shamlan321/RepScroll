@@ -5,12 +5,7 @@ allprojects {
     }
 }
 
-val externalBuildDir = file("C:/fitscroll_build")
-rootProject.layout.buildDirectory.set(externalBuildDir)
-
 subprojects {
-    project.layout.buildDirectory.set(externalBuildDir.resolve(project.name))
-
     val configureAndroidSdk: () -> Unit = {
         if (project.plugins.hasPlugin("com.android.application") ||
             project.plugins.hasPlugin("com.android.library")) {
@@ -31,7 +26,5 @@ subprojects {
 }
 
 tasks.register<Delete>("clean") {
-    delete(externalBuildDir)
+    delete(rootProject.layout.buildDirectory)
 }
-
-

@@ -36,6 +36,8 @@ class AppTheme {
     end: Alignment.bottomRight,
   );
 
+  static const LinearGradient progressGradient = primaryGradient;
+
   // Text Styles
   static TextStyle get displayLarge => GoogleFonts.outfit(
     fontSize: 48,
@@ -94,6 +96,7 @@ class AppTheme {
   static const Color textGray500 = textDim;
   static const Color textBlack = Colors.black;
   static const Color textWhite = Colors.white;
+  static const Color cardBackground = surfaceHighlight;
   
   static const double radius3xl = 24.0;
   static const double radius2xl = 16.0;
@@ -150,6 +153,15 @@ class AppTheme {
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(radius2xl),
     ),
+  );
+
+  static ButtonStyle get outlineButtonStyle => OutlinedButton.styleFrom(
+    foregroundColor: textPrimary,
+    padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(radius2xl),
+    ),
+    side: const BorderSide(color: textSecondary),
   );
 
   // Theme Data

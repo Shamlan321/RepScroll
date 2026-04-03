@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import '../services/pushup_detector.dart';
 import '../services/time_bank_manager.dart';
-import '../services/app_usage_monitor.dart';
+import '../services/native_monitor_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/design_system/neon_button.dart';
 import '../widgets/design_system/glass_container.dart';
@@ -35,8 +35,9 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
   @override
   void initState() {
     super.initState();
-    AppUsageMonitor.setExerciseScreenActive(true);
-    WakelockPlus.enable(); // Keep screen awake during exercise
+    // Hide native overlay when exercise screen opens (user is earning time)
+    NativeMonitorService.hideOverlay();
+    WakelockPlus.enable();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initializeCamera();
     });
@@ -49,8 +50,8 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
   @override
   void dispose() {
     _isDisposed = true;
-    AppUsageMonitor.setExerciseScreenActive(false);
-    WakelockPlus.disable(); // Allow screen to sleep again
+    // setExerciseScreenActive removed — native service handles state automatically
+    WakelockPlus.disable();
     try {
       if (_cameraController != null &&
           _cameraController!.value.isStreamingImages) {

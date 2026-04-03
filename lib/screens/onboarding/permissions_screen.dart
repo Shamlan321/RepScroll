@@ -17,7 +17,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
   bool _cameraGranted = false;
   bool _notificationGranted = false;
   bool _overlayGranted = false;
-  bool _accessibilityGranted = false;
+  bool _usageAccessGranted = false; // NEW: Usage Access instead of Accessibility
   bool _loading = true;
 
   @override
@@ -49,7 +49,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
       _cameraGranted = summary['camera'] ?? false;
       _notificationGranted = summary['notification'] ?? false;
       _overlayGranted = summary['overlay'] ?? false;
-      _accessibilityGranted = summary['accessibility'] ?? false;
+      _usageAccessGranted = summary['usage_access'] ?? false; // Changed from accessibility
       _loading = false;
     });
   }
@@ -64,8 +64,8 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     await _refreshStatuses();
   }
 
-  Future<void> _requestAccessibilityPermission() async {
-    await PermissionService.openAccessibilitySettings();
+  Future<void> _requestUsageAccessPermission() async {
+    await PermissionService.openUsageAccessSettings();
     await _refreshStatuses();
   }
 
@@ -73,7 +73,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     final allGranted = _cameraGranted &&
         _notificationGranted &&
         _overlayGranted &&
-        _accessibilityGranted;
+        _usageAccessGranted; // Changed from accessibility
 
     if (!allGranted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -156,12 +156,12 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                             ),
                             const SizedBox(height: 16),
                             _PermissionCard(
-                              title: 'Accessibility service',
-                              description: 'Detect when a restricted app is opened.',
-                              granted: _accessibilityGranted,
-                              onAction: _accessibilityGranted ? null : _requestAccessibilityPermission,
+                              title: 'Usage Access',
+                              description: 'Track which app is currently in foreground (REQUIRED for app blocking).',
+                              granted: _usageAccessGranted,
+                              onAction: _usageAccessGranted ? null : _requestUsageAccessPermission,
                               gradient: const [Color(0xFFFF8A65), Color(0xFFFF7043)],
-                              icon: Icons.visibility_outlined,
+                              icon: Icons.phone_android,
                             ),
                             const SizedBox(height: 16),
                             _PermissionCard(

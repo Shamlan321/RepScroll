@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_application_1/services/time_bank_manager.dart';
 import 'package:flutter_application_1/services/notification_service.dart';
-import 'package:flutter_application_1/services/instagram_monitor.dart';
+import 'package:flutter_application_1/services/app_usage_monitor.dart';
 
-/// Integration test for the complete Instagram monitoring flow
+/// Integration test for the complete App monitoring flow
 void main() {
   group('Instagram Monitoring Integration Tests', () {
     setUpAll(() async {
@@ -42,20 +42,20 @@ void main() {
       expect(true, true); // Test passes if no exceptions thrown
     });
 
-    test('Test Instagram monitor start/stop', () async {
+    test('Test Monitor start/stop', () async {
       // Test starting the monitor
-      await InstagramMonitor.start(interval: Duration(seconds: 1));
-      expect(InstagramMonitor.isRunning, true);
+      await AppUsageMonitor.start(interval: Duration(seconds: 1));
+      expect(AppUsageMonitor.isRunning, true);
       
       // Let it run for a few seconds
       await Future.delayed(Duration(seconds: 3));
       
       // Test stopping the monitor
-      await InstagramMonitor.stop();
-      expect(InstagramMonitor.isRunning, false);
+      await AppUsageMonitor.stop();
+      expect(AppUsageMonitor.isRunning, false);
     });
 
-    test('Test time deduction when Instagram is active', () async {
+    test('Test time deduction when track is active', () async {
       // Set initial time to 2 minutes by directly setting balance
       await TimeBankManager.setDailyLimitMinutes(2);
       await TimeBankManager.resetToDailyLimit(); // Resets to 0
@@ -104,7 +104,7 @@ void main() {
 
     tearDownAll(() async {
       // Clean up
-      await InstagramMonitor.stop();
+      await AppUsageMonitor.stop();
       await NotificationService.cancelNotification();
     });
   });

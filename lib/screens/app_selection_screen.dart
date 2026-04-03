@@ -5,7 +5,9 @@ import '../widgets/gradient_background.dart';
 import '../widgets/app_selection_list.dart';
 
 class AppSelectionScreen extends StatelessWidget {
-  const AppSelectionScreen({super.key});
+  final VoidCallback? onComplete;
+
+  const AppSelectionScreen({super.key, this.onComplete});
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +34,21 @@ class AppSelectionScreen extends StatelessWidget {
               const Expanded(
                 child: AppSelectionList(),
               ),
+              if (onComplete != null)
+                Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: onComplete,
+                      style: AppTheme.primaryButtonStyleLarge.copyWith(
+                        backgroundColor: const MaterialStatePropertyAll(Color(0xFF6A4CFF)),
+                        foregroundColor: const MaterialStatePropertyAll(Colors.white),
+                      ),
+                      child: const Text('Continue'),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

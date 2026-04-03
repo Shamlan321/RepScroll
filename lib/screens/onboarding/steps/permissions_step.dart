@@ -18,7 +18,6 @@ class _PermissionsStepState extends State<PermissionsStep> with WidgetsBindingOb
   bool _overlayGranted = false;
   bool _usageGranted = false;
   bool _notificationGranted = false;
-  bool _accessibilityGranted = false;
   bool _checking = false;
 
   @override
@@ -45,12 +44,11 @@ class _PermissionsStepState extends State<PermissionsStep> with WidgetsBindingOb
     if (!mounted) return;
     setState(() => _checking = true);
     
-    // Check all permissions
+    // Check all permissions (NO ACCESSIBILITY NEEDED)
     final camera = await PermissionService.isCameraPermissionGranted();
     final overlay = await PermissionService.isOverlayPermissionGranted();
     final usage = await PermissionService.isUsagePermissionGranted();
     final notification = await PermissionService.isNotificationPermissionGranted();
-    final accessibility = await PermissionService.isAccessibilityGranted();
 
     if (mounted) {
       setState(() {
@@ -58,7 +56,6 @@ class _PermissionsStepState extends State<PermissionsStep> with WidgetsBindingOb
         _overlayGranted = overlay;
         _usageGranted = usage;
         _notificationGranted = notification;
-        _accessibilityGranted = accessibility;
         _checking = false;
       });
     }
@@ -78,9 +75,7 @@ class _PermissionsStepState extends State<PermissionsStep> with WidgetsBindingOb
       case 'notification':
         await PermissionService.requestNotificationPermission();
         break;
-      case 'accessibility':
-        await PermissionService.requestAccessibilityPermission();
-        break;
+      // NO ACCESSIBILITY CASE - removed!
     }
     // _checkPermissions will be called automatically by didChangeAppLifecycleState when returning
     // but we can also call it here for immediate feedback if dialogs are used
@@ -88,7 +83,7 @@ class _PermissionsStepState extends State<PermissionsStep> with WidgetsBindingOb
 
   @override
   Widget build(BuildContext context) {
-    final allGranted = _cameraGranted && _overlayGranted && _usageGranted && _notificationGranted && _accessibilityGranted;
+    final allGranted = _cameraGranted && _overlayGranted && _usageGranted && _notificationGranted;
 
     return Padding(
       padding: const EdgeInsets.all(24.0),
@@ -141,14 +136,6 @@ class _PermissionsStepState extends State<PermissionsStep> with WidgetsBindingOb
                   icon: Icons.notifications_outlined,
                   granted: _notificationGranted,
                   onToggle: () => _requestPermission('notification'),
-                ),
-                const SizedBox(height: 16),
-                _PermissionRow(
-                  title: 'Accessibility Service',
-                  description: 'To block apps instantly.',
-                  icon: Icons.accessibility_new_outlined,
-                  granted: _accessibilityGranted,
-                  onToggle: () => _requestPermission('accessibility'),
                 ),
               ],
             ),

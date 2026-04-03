@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -56,6 +57,16 @@
         <service
             android:name="com.pravera.flutter_overlay_window.OverlayService"
             android:exported="false" />
+
+        <!-- AppMonitorService: native UsageStats foreground service              -->
+        <!-- foregroundServiceType="dataSync" is REQUIRED for Android 14+ API 34+ -->
+        <!-- Without it, startForeground() crashes with MissingForegroundServiceTypeException -->
+        <service
+            android:name=".AppMonitorService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
 
         <!-- Accessibility Service for real-time Instagram detection -->
         <service

@@ -6,7 +6,7 @@ import 'dart:math' show min;
 
 import '../services/stats_service.dart';
 import '../services/time_bank_manager.dart';
-import '../services/app_usage_monitor.dart';
+import '../services/native_monitor_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/design_system/neon_button.dart';
 import '../widgets/design_system/glass_container.dart';
@@ -87,12 +87,11 @@ class _BlockOverlayScreenState extends State<BlockOverlayScreen> {
     setState(() => _isUnlocking = true);
 
     try {
-      // Mark exercise as active so AppUsageMonitor doesn't immediately block us again
-      AppUsageMonitor.setExerciseScreenActive(true);
+      // Dismiss native overlay immediately so user can see the exercise screen
+      await NativeMonitorService.hideOverlay();
 
       if (mounted) {
         // Navigate directly to exercise screen, replacing the block screen
-        // We don't need to call native 'openExercise' because we are already in Flutter
         Navigator.of(context).pushReplacementNamed('/exercise');
       }
     } catch (e) {
