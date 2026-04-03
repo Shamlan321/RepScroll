@@ -143,14 +143,12 @@ class TimeBankManager {
     return (pushups * conversionRate).round();
   }
 
-  // Reset/Add daily allowance (called at midnight or on first launch of day)
+  // Reset daily allowance to 0 (called at midnight or on first launch of day)
   static Future<void> resetToDailyLimit({DateTime? resetDateTime}) async {
     final prefs = await SharedPreferences.getInstance();
     
-    // User requested specifically to "only add 30 mins"
-    // We ignore the _keyDailyLimit derived from onboarding (which might be hours)
-    // and strictly grant 30 minutes daily allowance.
-    const int dailyAllowanceMinutes = 30;
+    // User starts with 0 minutes daily - must earn time through pushups
+    const int dailyAllowanceMinutes = 0;
     final int secondsToAdd = dailyAllowanceMinutes * 60;
     
     final currentSeconds = prefs.getInt(_keyBalanceSeconds) ?? 0;
@@ -165,7 +163,7 @@ class TimeBankManager {
     );
     _balanceController.add(newBalance);
     // ignore: avoid_print
-    print('[TimeBank] Added daily allowance: $dailyAllowanceMinutes minutes. New balance: ${newBalance / 60} mins');
+    print('[TimeBank] Daily reset applied: $dailyAllowanceMinutes minutes. New balance: ${newBalance / 60} mins');
   }
 
   // Check if daily reset is needed

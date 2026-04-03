@@ -56,9 +56,10 @@ void main() {
     });
 
     test('Test time deduction when Instagram is active', () async {
-      // Set initial time to 2 minutes
+      // Set initial time to 2 minutes by directly setting balance
       await TimeBankManager.setDailyLimitMinutes(2);
-      await TimeBankManager.resetToDailyLimit();
+      await TimeBankManager.resetToDailyLimit(); // Resets to 0
+      await TimeBankManager.addMinutes(2); // Manually add 2 minutes for testing
       
       int initialTime = await TimeBankManager.getBalanceSeconds();
       expect(initialTime, 120); // 2 minutes = 120 seconds
@@ -72,9 +73,10 @@ void main() {
     });
 
     test('Test time running out scenario', () async {
-      // Set time to 1 minute
+      // Set time to 1 minute by directly setting balance
       await TimeBankManager.setDailyLimitMinutes(1);
-      await TimeBankManager.resetToDailyLimit();
+      await TimeBankManager.resetToDailyLimit(); // Resets to 0
+      await TimeBankManager.addMinutes(1); // Manually add 1 minute for testing
       
       int timeLeft = await TimeBankManager.getBalanceSeconds();
       expect(timeLeft, 60); // 1 minute = 60 seconds

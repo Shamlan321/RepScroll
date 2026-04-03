@@ -13,10 +13,10 @@ void main() {
       int dailyLimit = await TimeBankManager.getDailyLimitMinutes();
       expect(dailyLimit, 30);
       
-      // Test reset to daily limit
+      // Test reset to daily limit (now resets to 0 minutes)
       await TimeBankManager.resetToDailyLimit();
       int balance = await TimeBankManager.getBalanceSeconds();
-      expect(balance, 1800); // 30 minutes = 1800 seconds
+      expect(balance, 0); // 0 minutes = 0 seconds
       
       // Test time deduction
       bool deducted = await TimeBankManager.deductSecond();

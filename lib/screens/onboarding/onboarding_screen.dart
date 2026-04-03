@@ -42,8 +42,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     await provider.saveGoals(_currentUsage, _targetUsage);
     await StatsService.setBaselineUsage(_currentUsage);
     await TimeBankManager.setDailyLimitMinutes(_targetUsage * 60);
-    // Grant initial 30 minutes (regardless of goal)
-    await TimeBankManager.setBalanceMinutes(30);
+    // Start with 0 minutes - user must earn time through pushups
+    await TimeBankManager.setBalanceMinutes(0);
     
     // Note: Blocked apps are already saved by AppSelectionList in real-time
     // No need to save again here - removing this prevents overwriting with empty list
